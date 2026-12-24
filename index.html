@@ -116,6 +116,20 @@
   }
   .banner-warn { background: var(--warn-bg); color: var(--warn); border: 1px solid #F0D49C; }
   .banner-ok { background: var(--surface-alt); color: var(--text-muted); border: 1px solid var(--border); }
+  .update-banner {
+    background: #2C221E; color: #FFF; padding: 12px 16px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    font-size: 13px; font-weight: 600; cursor: pointer;
+    position: sticky; top: 56px; z-index: 25;
+  }
+  .update-banner button {
+    background: var(--primary); color: #FFF; border: none; border-radius: 999px;
+    padding: 6px 14px; font-size: 12px; font-weight: 700; cursor: pointer; flex-shrink: 0;
+  }
+  .version-footer {
+    text-align: center; font-size: 12px; color: var(--text-muted);
+    margin: 20px 0 6px; opacity: 0.85;
+  }
 
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -325,6 +339,10 @@
   .progress-bar-fill {
     height: 100%; background: var(--primary); width: 0%; transition: width 0.2s;
   }
+  .snapshot-item {
+    border: 1px solid var(--border); background: var(--surface-alt);
+    border-radius: 10px; padding: 10px 12px; margin-bottom: 8px;
+  }
 </style>
 </head>
 <body>
@@ -333,6 +351,10 @@
   <div id="header-left"><h1 class="app-title" id="header-title">Coffee Explorer</h1></div>
   <div id="header-right"></div>
 </header>
+<div id="sw-update-banner" class="update-banner hidden">
+  <span>有新版本可用，點此立即更新</span>
+  <button type="button" id="btn-sw-reload">更新</button>
+</div>
 
 <main id="app-main"></main>
 
@@ -352,11 +374,13 @@
   'use strict';
 
   /* ================= 常數與設定 ================= */
+  const APP_VERSION = '6.0.0-6A'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
   const DB_NAME = 'CoffeeExplorerDB';
   const DB_VERSION = 1;
   const SCHEMA_VERSION = 1;
   const TRASH_DAYS = 30;
   const BACKUP_REMIND_DAYS = 14;
+  const MAX_SNAPSHOTS = 3;
 
   const FLAVOR_PRESETS = ['花香','柑橘','莓果','核果','熱帶水果','堅果','巧克力','焦糖','太妃糖','蜂蜜','茶感','草本','香料','酒香','奶香','發酵感'];
   const CATEGORY_PRESETS = ['手沖','美式','拿鐵','卡布奇諾','小白','濃縮','冷萃','冰滴','特調','阿芙佳朵','其他'];
@@ -393,6 +417,13 @@
     if (!iso) return '尚未紀錄';
     const d = new Date(iso);
     return isNaN(d) ? iso : d.getFullYear() + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + String(d.getDate()).padStart(2, '0');
+  };
+  const fmtDateTime = iso => {
+    if (!iso) return '尚未紀錄';
+    const d = new Date(iso);
+    if (isNaN(d)) return iso;
+    return d.getFullYear() + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + String(d.getDate()).padStart(2, '0') +
+      ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   };
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
   const daysBetween = (isoA, isoB) => Math.max(0, Math.floor((new Date(isoB) - new Date(isoA)) / 86400000));
@@ -466,6 +497,11 @@
     r.onsuccess = () => res(true);
     r.onerror = () => rej(r.error);
   });
+  const dbClear = store => new Promise((res, rej) => {
+    const r = txStore(store, 'readwrite').clear();
+    r.onsuccess = () => res(true);
+    r.onerror = () => rej(r.error);
+  });
 
   async function getMeta(key, fallback) {
     try { const r = await dbGet('meta', key); return r ? r.value : fallback; }
@@ -474,6 +510,50 @@
   async function setMeta(key, value) {
     try { await dbPut('meta', { key, value, updatedAt: nowIso() }); }
     catch (e) { console.error('meta write error', e); }
+  }
+
+  /* ================= 6A：本機快照管理（保留最近 3 份） ================= */
+  const DATA_STORES = ['cafes', 'visits', 'coffees', 'beans', 'notes', 'wishlist'];
+
+  async function createAutoSnapshot(reason) {
+    try {
+      const [cafes, visits, coffees, beans, notes, wishlist] = await Promise.all(
+        DATA_STORES.map(s => dbGetAll(s))
+      );
+      const snapshot = {
+        id: uid(),
+        createdAt: nowIso(),
+        reason: reason || '自動快照',
+        counts: {
+          cafes: cafes.length, visits: visits.length, coffees: coffees.length,
+          beans: beans.length, notes: notes.length, wishlist: wishlist.length
+        },
+        data: { cafes, visits, coffees, beans, notes, wishlist }
+      };
+      const existing = await getMeta('auto_snapshots', []);
+      const list = Array.isArray(existing) ? existing : [];
+      list.unshift(snapshot);
+      const trimmed = list.slice(0, MAX_SNAPSHOTS);
+      await setMeta('auto_snapshots', trimmed);
+      return snapshot;
+    } catch (err) {
+      console.error('snapshot create error', err);
+      return null;
+    }
+  }
+
+  async function restoreSnapshot(snapshotId) {
+    const list = await getMeta('auto_snapshots', []);
+    const snap = (Array.isArray(list) ? list : []).find(x => x.id === snapshotId);
+    if (!snap || !snap.data) throw new Error('找不到指定的快照資料');
+    for (const s of DATA_STORES) {
+      await dbClear(s);
+      const arr = Array.isArray(snap.data[s]) ? snap.data[s] : [];
+      for (const item of arr) {
+        if (item && item.id) await dbPut(s, item);
+      }
+    }
+    return snap;
   }
 
   /* ================= 照片壓縮與管理 ================= */
@@ -637,8 +717,8 @@
     const needBackup = !lastBackupAt || backupDays > BACKUP_REMIND_DAYS;
 
     const backupMsg = lastBackupAt
-      ? '距上次備份 <strong>' + backupDays + '</strong> 天（' + fmtDate(lastBackupAt) + '）' + (needBackup ? '，建議立即備份！' : '')
-      : '尚未建立備份，建議立即備份以防資料遺失';
+      ? (needBackup ? '⚠️ ' : '') + '距上次備份 <strong>' + backupDays + '</strong> 天（' + fmtDate(lastBackupAt) + '）' + (needBackup ? '，已超過 14 天，建議立即備份！' : '')
+      : '⚠️ 尚未建立備份，建議立即備份以防資料遺失';
 
     const recentHtml = visits.slice(0, 5).map(v => {
       const c = cafes.find(x => x.id === v.cafeId);
@@ -673,6 +753,7 @@
       <div class="card"><div class="chips-wrap">${favHtml}</div></div>
       <div class="section-title">最近探訪</div>
       ${recentHtml}
+      <div class="version-footer">Coffee Explorer v${esc(APP_VERSION)}</div>
     `;
     document.getElementById('btn-home-backup').onclick = () => openExportSheet();
     document.getElementById('btn-q-visit').onclick = () => openQuickVisitPicker();
@@ -1886,24 +1967,25 @@
     });
   }
 
-  /* ================= 8. 軟刪除連帶提示 ================= */
+  /* ================= 8. 軟刪除連帶提示（批次刪除前自動快照） ================= */
   function confirmSoftDeleteCafe(cafe) {
     const vList = active(cache.visits).filter(v => v.cafeId === cafe.id);
     const cfList = active(cache.coffees).filter(cf => cf.cafeId === cafe.id);
     openSheet(`
       <div class="sheet-title">確認刪除「${esc(cafe.name)}」？</div>
-      <p class="sheet-msg">此操作將連帶刪除 <strong>${vList.length} 次探訪</strong> 與 <strong>${cfList.length} 杯咖啡</strong>。<br>項目將先移入「垃圾桶」保留 30 天，期間可隨時還原。</p>
+      <p class="sheet-msg">此操作將連帶刪除 <strong>${vList.length} 次探訪</strong> 與 <strong>${cfList.length} 杯咖啡</strong>。<br>刪除前會自動建立本機快照，項目也會保留於「垃圾桶」30 天。</p>
       <div class="btn-row">
         <button class="btn btn-secondary" onclick="document.getElementById('sheet-root').innerHTML=''">取消</button>
         <button class="btn btn-danger" id="btn-confirm-del-cafe">確認刪除</button>
       </div>
     `);
     document.getElementById('btn-confirm-del-cafe').onclick = async () => {
+      await createAutoSnapshot('刪除店家「' + cafe.name + '」前');
       const ts = nowIso();
       cafe.deletedAt = ts; cafe.updatedAt = ts; await dbPut('cafes', cafe);
       for (const v of vList) { v.deletedAt = ts; v.updatedAt = ts; await dbPut('visits', v); }
       for (const cf of cfList) { cf.deletedAt = ts; cf.updatedAt = ts; await dbPut('coffees', cf); }
-      closeSheet(); showToast('已移至垃圾桶', 'success');
+      closeSheet(); showToast('已建立快照並移至垃圾桶', 'success');
       navigate('cafes');
     };
   }
@@ -1912,25 +1994,28 @@
     const cfList = active(cache.coffees).filter(cf => cf.visitId === visit.id);
     openSheet(`
       <div class="sheet-title">確認刪除此次探訪？</div>
-      <p class="sheet-msg">此操作將連帶刪除 <strong>${cfList.length} 杯咖啡</strong>。<br>項目將移入「垃圾桶」保留 30 天，可還原。</p>
+      <p class="sheet-msg">此操作將連帶刪除 <strong>${cfList.length} 杯咖啡</strong>。<br>刪除前會自動建立本機快照，項目也會保留於「垃圾桶」30 天。</p>
       <div class="btn-row">
         <button class="btn btn-secondary" onclick="document.getElementById('sheet-root').innerHTML=''">取消</button>
         <button class="btn btn-danger" id="btn-confirm-del-visit">確認刪除</button>
       </div>
     `);
     document.getElementById('btn-confirm-del-visit').onclick = async () => {
+      await createAutoSnapshot('刪除探訪 ' + visit.visitDate + ' 前');
       const ts = nowIso();
       visit.deletedAt = ts; visit.updatedAt = ts; await dbPut('visits', visit);
       for (const cf of cfList) { cf.deletedAt = ts; cf.updatedAt = ts; await dbPut('coffees', cf); }
-      closeSheet(); showToast('已移至垃圾桶', 'success');
+      closeSheet(); showToast('已建立快照並移至垃圾桶', 'success');
       navigate('cafeDetail', { id: visit.cafeId });
     };
   }
 
-  /* ================= 9. 設定、備份還原、豆庫、垃圾桶 ================= */
+  /* ================= 9. 設定、備份還原（含分享 & 快照）、豆庫、垃圾桶 ================= */
   async function renderSettings(main) {
     setHeader('設定與資料');
     const lastBackupAt = await getMeta('lastBackupAt', null);
+    const snapshots = await getMeta('auto_snapshots', []);
+    const snapList = Array.isArray(snapshots) ? snapshots : [];
     let persistText = '不支援';
     if (navigator.storage && navigator.storage.persisted) {
       persistText = (await navigator.storage.persisted()) ? '已啟用持久化保護 ✓' : '尚未鎖定（瀏覽器管理）';
@@ -1940,6 +2025,18 @@
                        cache.coffees.filter(x => x.deletedAt).length +
                        cache.notes.filter(x => x.deletedAt).length +
                        cache.wishlist.filter(x => x.deletedAt).length;
+
+    const snapHtml = snapList.length
+      ? snapList.map(sp => {
+          const cnt = sp.counts || {};
+          return `<div class="snapshot-item">
+            <div style="font-size:13px;font-weight:700;">${esc(sp.reason)}</div>
+            <div class="card-sub">${fmtDateTime(sp.createdAt)} · 店家 ${cnt.cafes || 0}／探訪 ${cnt.visits || 0}／咖啡 ${cnt.coffees || 0}</div>
+            <button class="btn btn-secondary btn-sm btn-block" style="margin-top:8px;" data-restore-snap="${sp.id}">↩ 還原到此快照</button>
+          </div>`;
+        }).join('')
+      : '<div class="card-sub">尚未產生自動快照（每次匯入或批次刪除前會自動保留最近 3 份）。</div>';
+
     main.innerHTML = `
       <div class="card">
         <div class="card-title">備份與還原</div>
@@ -1949,6 +2046,10 @@
           <button class="btn btn-secondary" id="btn-import">匯入合併還原</button>
         </div>
         <input type="file" accept=".json,application/json" id="inp-import-json" class="hidden">
+      </div>
+      <div class="card">
+        <div class="card-title">本機自動快照（最近 ${MAX_SNAPSHOTS} 份）</div>
+        <div style="margin-top:8px;">${snapHtml}</div>
       </div>
       <div class="card" id="card-beans" style="cursor:pointer;">
         <div class="card-title">獨立咖啡豆庫（${active(cache.beans).length} 款）</div>
@@ -1963,11 +2064,12 @@
         <div id="pwa-install-box" class="card-sub" style="line-height:1.7;"></div>
       </div>
       <div class="card">
-        <div class="card-title">儲存狀態與環境</div>
+        <div class="card-title">儲存狀態與版本</div>
         <div class="card-sub" style="line-height:1.7;">
+          App 版本：<strong>v${esc(APP_VERSION)}</strong><br>
           目前網址類型：<strong>${esc(location.protocol === 'file:' ? 'file://（本機檔案）' : location.protocol.replace(':', ''))}</strong><br>
           IndexedDB 持久化：${persistText}<br>
-          資料結構版本：v${SCHEMA_VERSION}（階段 5 完成版）
+          資料結構版本：v${SCHEMA_VERSION}（向下相容舊備份）
         </div>
         <div class="banner banner-warn" style="margin-top:10px;margin-bottom:0;">
           <span>⚠️ 更換網址會導致資料庫不同，請先匯出 JSON 備份。</span>
@@ -1980,6 +2082,30 @@
     document.getElementById('inp-import-json').onchange = handleImportFile;
     document.getElementById('card-beans').onclick = () => navigate('beans');
     document.getElementById('card-trash').onclick = () => navigate('trash');
+    main.querySelectorAll('[data-restore-snap]').forEach(btn => {
+      btn.onclick = () => confirmRestoreSnapshot(btn.dataset.restoreSnap);
+    });
+  }
+
+  function confirmRestoreSnapshot(snapId) {
+    openSheet(`
+      <div class="sheet-title">確認還原到此快照？</div>
+      <p class="sheet-msg">這會以快照中的「店家／探訪／咖啡／豆庫／筆記／想去清單」覆蓋目前資料。照片本身不會被清除。</p>
+      <div class="btn-row">
+        <button class="btn btn-secondary" onclick="document.getElementById('sheet-root').innerHTML=''">取消</button>
+        <button class="btn btn-danger" id="btn-do-snap-restore">確認還原</button>
+      </div>
+    `);
+    document.getElementById('btn-do-snap-restore').onclick = async () => {
+      try {
+        await restoreSnapshot(snapId);
+        closeSheet();
+        showToast('已還原至指定快照', 'success');
+        navigate('settings');
+      } catch (err) {
+        showToast('還原失敗：' + err.message, 'error');
+      }
+    };
   }
 
   function openExportSheet() {
@@ -2011,19 +2137,53 @@
         }
       }
       const payload = {
+        appVersion: APP_VERSION,
         schemaVersion: SCHEMA_VERSION,
         exportedAt: nowIso(),
         includePhotos,
         counts: { cafes: cafes.length, visits: visits.length, coffees: coffees.length, beans: beans.length, notes: notes.length, wishlist: wishlist.length, photos: photosExport.length },
         data: { cafes, visits, coffees, beans, notes, wishlist, photos: photosExport }
       };
+      const fileName = 'coffee_explorer_backup_' + todayStr() + (includePhotos ? '_full' : '') + '.json';
       const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'coffee_explorer_backup_' + todayStr() + (includePhotos ? '_full' : '') + '.json';
-      a.click();
+      const file = (typeof File === 'function') ? new File([blob], fileName, { type: 'application/json' }) : null;
+      const canShareFile = !!(file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] }));
+
       await setMeta('lastBackupAt', nowIso());
-      showToast('備份檔已產生下載', 'success');
+
+      const triggerDownload = () => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = fileName;
+        a.click();
+        showToast('備份檔已開始下載', 'success');
+      };
+
+      if (canShareFile) {
+        openSheet(`
+          <div class="sheet-title">備份已準備完成</div>
+          <p class="sheet-msg">檔名：<strong>${esc(fileName)}</strong><br>可一鍵分享到 Google 雲端硬碟或通訊軟體，或直接下載到手機。</p>
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <button class="btn btn-primary btn-block" id="btn-share-backup">📤 分享備份</button>
+            <button class="btn btn-secondary btn-block" id="btn-dl-backup">⬇ 下載備份檔</button>
+          </div>
+        `);
+        document.getElementById('btn-share-backup').onclick = async () => {
+          try {
+            await navigator.share({ title: 'Coffee Explorer 備份', text: 'Coffee Explorer JSON 備份檔', files: [file] });
+            closeSheet();
+            showToast('已完成分享', 'success');
+          } catch (e) {
+            if (e && e.name !== 'AbortError') {
+              triggerDownload();
+              closeSheet();
+            }
+          }
+        };
+        document.getElementById('btn-dl-backup').onclick = () => { triggerDownload(); closeSheet(); };
+      } else {
+        triggerDownload();
+      }
       if (route.name === 'home' || route.name === 'settings') navigate(route.name);
     } catch (err) { showToast('匯出失敗：' + err.message, 'error'); }
   }
@@ -2058,7 +2218,8 @@
         <div class="sheet-title">匯入預覽（合併模式）</div>
         <p class="sheet-msg">
           備份日期：${fmtDate(json.exportedAt)}<br>
-          預計 <strong>新增 ${addCount} 筆</strong>、<strong>更新 ${updCount} 筆</strong>、<strong>略過 ${skipCount} 筆</strong>（較舊或相同）。
+          預計 <strong>新增 ${addCount} 筆</strong>、<strong>更新 ${updCount} 筆</strong>、<strong>略過 ${skipCount} 筆</strong>（較舊或相同）。<br>
+          <span style="color:var(--primary);">寫入前會自動建立一份本機快照。</span>
         </p>
         <div class="btn-row">
           <button class="btn btn-secondary" onclick="document.getElementById('sheet-root').innerHTML=''">取消</button>
@@ -2067,6 +2228,7 @@
       `);
       document.getElementById('btn-do-import').onclick = async () => {
         try {
+          await createAutoSnapshot('匯入 JSON 備份前');
           for (const pair of plan) {
             const s = pair[0], item = pair[1];
             if (s === 'photos' && item.dataUrl) {
@@ -2080,7 +2242,7 @@
               await dbPut(s, item);
             }
           }
-          closeSheet(); showToast('匯入完成（+' + addCount + ' / 更新 ' + updCount + '）', 'success');
+          closeSheet(); showToast('已建立快照並完成匯入（+' + addCount + ' / 更新 ' + updCount + '）', 'success');
           navigate('home');
         } catch (err) { showToast('寫入失敗：' + err.message, 'error'); }
       };
@@ -2172,8 +2334,23 @@
     });
   }
 
-  /* ================= 10. 階段 5：PWA（Manifest / Icon / SW / 安裝說明） ================= */
+  /* ================= 10. PWA（Manifest / Icon / SW 自動版控與更新提示） ================= */
   let deferredInstallPrompt = null;
+  let waitingWorker = null;
+
+  function showUpdateBanner(worker) {
+    waitingWorker = worker || null;
+    const banner = document.getElementById('sw-update-banner');
+    const btn = document.getElementById('btn-sw-reload');
+    if (!banner) return;
+    banner.classList.remove('hidden');
+    const doUpdate = () => {
+      if (waitingWorker) waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+      else location.reload();
+    };
+    banner.onclick = doUpdate;
+    if (btn) btn.onclick = e => { e.stopPropagation(); doUpdate(); };
+  }
 
   function makeCoffeeIconDataUri(size) {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 100 100">` +
@@ -2224,13 +2401,19 @@
     if (isSecureHost && 'serviceWorker' in navigator) {
       try {
         const swCode = `
-          const CACHE_NAME = 'coffee-explorer-v5';
+          const CACHE_NAME = 'coffee-explorer-${APP_VERSION}';
+          self.addEventListener('message', e => {
+            if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
+          });
           self.addEventListener('install', e => {
             e.waitUntil(caches.open(CACHE_NAME).then(c => c.addAll(['./'])).catch(() => {}));
-            self.skipWaiting();
           });
           self.addEventListener('activate', e => {
-            e.waitUntil(self.clients.claim());
+            e.waitUntil(
+              caches.keys().then(keys => Promise.all(
+                keys.filter(k => k.startsWith('coffee-explorer-') && k !== CACHE_NAME).map(k => caches.delete(k))
+              )).then(() => self.clients.claim())
+            );
           });
           self.addEventListener('fetch', e => {
             if (e.request.method !== 'GET') return;
@@ -2250,7 +2433,24 @@
         `;
         const swBlob = new Blob([swCode], { type: 'application/javascript' });
         const swUrl = URL.createObjectURL(swBlob);
-        navigator.serviceWorker.register(swUrl).catch(() => {});
+        let refreshing = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (refreshing) return;
+          refreshing = true;
+          location.reload();
+        });
+        navigator.serviceWorker.register(swUrl).then(reg => {
+          if (reg.waiting) showUpdateBanner(reg.waiting);
+          reg.addEventListener('updatefound', () => {
+            const newWorker = reg.installing;
+            if (!newWorker) return;
+            newWorker.addEventListener('statechange', () => {
+              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                showUpdateBanner(newWorker);
+              }
+            });
+          });
+        }).catch(() => {});
       } catch (e) { /* 靜默略過 */ }
     }
   }
@@ -2283,7 +2483,7 @@
     }
   }
 
-  /* ================= 11. 階段 5：照片牆（縮圖／批次補產／懶載入／全螢幕滑動） ================= */
+  /* ================= 11. 照片牆（縮圖／批次補產／懶載入／全螢幕滑動） ================= */
   let wallFilter = { type: '', cafeId: '', dateFrom: '', dateTo: '', minStar: '', sort: 'newest' };
   let wallObserver = null;
   let wallItemsCache = [];
@@ -2465,7 +2665,6 @@
     bind('wf-from', 'dateFrom');
     bind('wf-to', 'dateTo');
 
-    // 先逐批補產舊資料缺少的縮圖
     const uniqueIds = Array.from(new Set(allItems.map(x => x.photoId)));
     await backfillMissingThumbs(uniqueIds, document.getElementById('wall-backfill'));
 
@@ -2482,7 +2681,6 @@
         try {
           const rec = await dbGet('photos', pid);
           if (!rec) return;
-          // 照片牆只讀縮圖，避免載入原圖 Blob 造成記憶體爆量
           if (rec.thumbBlob) {
             const url = URL.createObjectURL(rec.thumbBlob);
             wallThumbUrls.push(url);
