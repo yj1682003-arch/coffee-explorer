@@ -375,7 +375,7 @@
   'use strict';
 
   /* ================= 常數與設定 ================= */
-  const APP_VERSION = '6.0.2-6B'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
+  const APP_VERSION = '6.0.3-6B'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
   const DB_NAME = 'CoffeeExplorerDB';
   const DB_VERSION = 1;
   const SCHEMA_VERSION = 1;
@@ -2023,7 +2023,7 @@
       if (typeof File !== 'function') return { supported: false, label: '不支援（環境不支援 File 物件）' };
       if (!navigator.share) return { supported: false, label: '不支援（缺少 navigator.share）' };
       if (!navigator.canShare) return { supported: false, label: '不支援（缺少 navigator.canShare）' };
-      const testFile = new File(['{}'], 'test.json', { type: 'text/plain' });
+      const testFile = new File(['{}'], 'test.json.txt', { type: 'text/plain' });
       const ok = !!navigator.canShare({ files: [testFile] });
       return { supported: ok, label: ok ? '支援 ✓（可直接呼叫系統分享選單）' : '不支援（將退回直接下載）' };
     } catch (e) {
@@ -2066,7 +2066,7 @@
           <button class="btn btn-primary" id="btn-export">匯出 JSON 備份</button>
           <button class="btn btn-secondary" id="btn-import">匯入合併還原</button>
         </div>
-        <input type="file" accept=".json,application/json" id="inp-import-json" class="hidden">
+        <input type="file" accept=".json,.txt,application/json,text/plain" id="inp-import-json" class="hidden">
       </div>
       <div class="card">
         <div class="card-title">本機自動快照（最近 ${MAX_SNAPSHOTS} 份）</div>
@@ -2170,22 +2170,16 @@
   }
 
   function pickBestShareFile(jsonText, baseName) {
-    const jsonName = baseName + '.json';
-    const txtName = baseName + '.txt';
+    const txtName = baseName + '.json.txt';
     if (typeof File !== 'function') return { file: null, canShare: false };
-    const candidates = [
-      new File([jsonText], jsonName, { type: 'text/plain' }),
-      new File([jsonText], jsonName, { type: 'application/json' }),
-      new File([jsonText], txtName, { type: 'text/plain' })
-    ];
+    const shareFile = new File([jsonText], txtName, { type: 'text/plain' });
+    let canShare = false;
     if (navigator.canShare) {
-      for (const f of candidates) {
-        try {
-          if (navigator.canShare({ files: [f] })) return { file: f, canShare: true };
-        } catch (e) {}
-      }
+      try {
+        canShare = !!navigator.canShare({ files: [shareFile] });
+      } catch (e) {}
     }
-    return { file: candidates[0], canShare: false };
+    return { file: shareFile, canShare };
   }
 
   async function doExportJson(includePhotos) {
@@ -2264,7 +2258,8 @@
         openSheet(`
           <div class="sheet-title">備份已準備完成</div>
           <p class="sheet-msg">
-            檔名：<strong>${esc(fileName)}</strong><br>
+            下載檔名：<strong>${esc(fileName)}</strong><br>
+            分享檔名：<strong>${esc(pendingBackupFile ? pendingBackupFile.name : fileName + '.txt')}</strong><br>
             檔案大小：<strong>${esc(sizeText)}</strong>${includePhotos ? '（含照片）' : '（不含照片）'}
             ${includePhotos ? '<br>不含照片大小：<strong>' + esc(noPhotoSizeText) + '</strong>' : ''}
             <br>${canShareNote}
