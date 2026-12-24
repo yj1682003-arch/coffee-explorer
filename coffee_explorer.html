@@ -1,0 +1,2106 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<script>
+  // 獨立於主程式的錯誤捕捉器：抓 SyntaxError、執行期錯誤與 Promise 錯誤
+  (function () {
+    function showErrBar(msg) {
+      var bar = document.getElementById('__err_bar__');
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.id = '__err_bar__';
+        bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#B9382C;color:#FFF;padding:10px 12px;font-size:12px;line-height:1.4;word-break:break-all;font-family:monospace;box-shadow:0 2px 8px rgba(0,0,0,0.3);';
+        (document.body || document.documentElement).appendChild(bar);
+      }
+      var line = document.createElement('div');
+      line.textContent = '⚠ ' + msg;
+      bar.appendChild(line);
+    }
+    window.onerror = function (message, source, lineno, colno) {
+      showErrBar(message + ' (第 ' + lineno + ' 行, 第 ' + colno + ' 列)');
+      return false;
+    };
+    window.addEventListener('unhandledrejection', function (e) {
+      var reason = e.reason && e.reason.message ? e.reason.message : String(e.reason);
+      showErrBar('Promise 錯誤: ' + reason);
+    });
+  })();
+</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#6F4E37">
+<title>Coffee Explorer 咖啡館探索筆記</title>
+<style>
+  :root {
+    --bg: #FAF7F2;
+    --surface: #FFFFFF;
+    --surface-alt: #F3EDE4;
+    --primary: #6F4E37;
+    --primary-dark: #543A28;
+    --accent: #C8A986;
+    --text: #2C221E;
+    --text-muted: #75665D;
+    --border: #E5DBCE;
+    --danger: #B9382C;
+    --danger-bg: #FDECEA;
+    --success: #2E6F40;
+    --success-bg: #E9F5EC;
+    --warn: #A86A00;
+    --warn-bg: #FFF5E0;
+    --radius: 14px;
+    --shadow: 0 2px 10px rgba(44, 34, 30, 0.06);
+    --nav-h: 64px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+    font-size: 15px; line-height: 1.5;
+    min-height: 100vh;
+  }
+  body { padding-bottom: calc(var(--nav-h) + 40px); }
+
+  /* 頂部標題列 */
+  header.app-header {
+    position: sticky; top: 0; z-index: 20;
+    background: rgba(250, 247, 242, 0.94);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 16px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .app-title { font-size: 18px; font-weight: 700; color: var(--primary); margin: 0; }
+  .header-back {
+    border: none; background: transparent; color: var(--primary);
+    font-size: 15px; font-weight: 600; min-height: 44px; padding: 6px 10px 6px 0; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .header-action {
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    font-size: 13px; font-weight: 600; min-height: 44px; padding: 6px 14px; border-radius: 999px; cursor: pointer;
+  }
+
+  /* 主容器 */
+  main { padding: 14px 16px; max-width: 680px; margin: 0 auto; }
+  .hidden { display: none !important; }
+
+  /* 卡片與區塊 */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px;
+    margin-bottom: 12px;
+    box-shadow: var(--shadow);
+  }
+  .card-title { font-size: 16px; font-weight: 700; margin: 0 0 6px; }
+  .card-sub { font-size: 13px; color: var(--text-muted); margin: 0; }
+  .section-title {
+    font-size: 14px; font-weight: 700; color: var(--text-muted);
+    margin: 18px 0 8px; letter-spacing: 0.02em;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+
+  /* 統計格 */
+  .stats-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;
+  }
+  .stat-box {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 14px; text-align: center;
+    box-shadow: var(--shadow);
+  }
+  .stat-num { font-size: 28px; font-weight: 800; color: var(--primary); line-height: 1.1; }
+  .stat-label { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+
+  /* 橫幅提醒 */
+  .banner {
+    border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px;
+    font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .banner-warn { background: var(--warn-bg); color: var(--warn); border: 1px solid #F0D49C; }
+  .banner-ok { background: var(--surface-alt); color: var(--text-muted); border: 1px solid var(--border); }
+
+  /* 按鈕（最小觸控高度 44px） */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 44px; padding: 10px 16px; border-radius: 12px;
+    font-size: 15px; font-weight: 600; border: none; cursor: pointer;
+    transition: opacity 0.15s; text-decoration: none;
+  }
+  .btn:active { opacity: 0.8; }
+  .btn-block { width: 100%; }
+  .btn-primary { background: var(--primary); color: #FFF; }
+  .btn-secondary { background: var(--surface-alt); color: var(--text); border: 1px solid var(--border); }
+  .btn-danger { background: var(--danger-bg); color: var(--danger); border: 1px solid #F2C4BF; }
+  .btn-sm { min-height: 44px; padding: 8px 14px; font-size: 13px; border-radius: 10px; }
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+
+  /* 表單 */
+  .form-group { margin-bottom: 14px; }
+  label.form-label {
+    display: block; font-size: 13px; font-weight: 700; color: var(--text); margin-bottom: 5px;
+  }
+  .req { color: var(--danger); }
+  input[type="text"], input[type="number"], input[type="date"], input[type="url"],
+  select, textarea {
+    width: 100%; min-height: 44px; padding: 10px 12px;
+    border: 1px solid var(--border); border-radius: 10px;
+    background: var(--surface); color: var(--text);
+    font-size: 15px; font-family: inherit;
+  }
+  textarea { min-height: 76px; resize: vertical; }
+  input:focus, select:focus, textarea:focus {
+    outline: none; border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(111, 78, 55, 0.12);
+  }
+  .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+  /* 摺疊區塊 */
+  details.accordion {
+    background: var(--surface-alt); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 14px;
+  }
+  details.accordion summary {
+    font-weight: 700; font-size: 14px; color: var(--primary); cursor: pointer;
+    list-style: none; display: flex; justify-content: space-between; align-items: center;
+    min-height: 36px;
+  }
+  details.accordion summary::after { content: "＋"; font-size: 16px; }
+  details.accordion[open] summary::after { content: "－"; }
+  details.accordion .acc-body { padding-top: 12px; }
+
+  /* 風味標籤 Chips */
+  .chips-wrap { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    min-height: 44px; padding: 8px 14px; border-radius: 999px; font-size: 13px; cursor: pointer;
+    user-select: none; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .chip.active {
+    background: var(--primary); color: #FFF; border-color: var(--primary); font-weight: 600;
+  }
+
+  /* 星等選擇 */
+  .stars-row { display: flex; gap: 6px; }
+  .star-btn {
+    border: 1px solid var(--border); background: var(--surface);
+    width: 44px; height: 44px; border-radius: 10px; font-size: 20px;
+    color: #CFC5B8; cursor: pointer; display: flex; align-items: center; justify-content: center;
+  }
+  .star-btn.active { color: #D98E04; border-color: #EBC875; background: #FFF9EB; }
+
+  /* 照片預覽 */
+  .photo-preview-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .photo-thumb-wrap { position: relative; width: 88px; height: 88px; }
+  .photo-thumb {
+    width: 100%; height: 100%; object-fit: cover;
+    border-radius: 10px; border: 1px solid var(--border);
+  }
+  .photo-del-btn {
+    position: absolute; top: -6px; right: -6px;
+    width: 28px; height: 28px; border-radius: 50%;
+    border: none; background: var(--danger); color: #FFF;
+    font-size: 14px; font-weight: 700; cursor: pointer;
+  }
+  .list-thumb {
+    width: 60px; height: 60px; object-fit: cover; border-radius: 10px;
+    border: 1px solid var(--border); flex-shrink: 0; background: var(--surface-alt);
+  }
+  .list-card-inner { display: flex; gap: 12px; align-items: flex-start; }
+  .list-card-body { flex: 1; min-width: 0; }
+  .badge {
+    display: inline-block; padding: 2px 8px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; background: var(--surface-alt); color: var(--primary);
+    margin-right: 4px;
+  }
+
+  /* 底部導覽列 */
+  nav.bottom-nav {
+    position: fixed; bottom: 0; left: 0; right: 0; z-index: 30;
+    height: var(--nav-h); background: var(--surface);
+    border-top: 1px solid var(--border);
+    display: grid; grid-template-columns: repeat(5, 1fr);
+    padding-bottom: env(safe-area-inset-bottom, 0);
+  }
+  .nav-item {
+    border: none; background: transparent; color: var(--text-muted);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 2px; font-size: 11px; font-weight: 600; cursor: pointer; min-height: 44px;
+  }
+  .nav-item .ico { font-size: 20px; line-height: 1; }
+  .nav-item.active { color: var(--primary); }
+  .nav-item-add .ico {
+    background: var(--primary); color: #FFF;
+    width: 44px; height: 44px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 22px; margin-top: -12px; box-shadow: 0 3px 8px rgba(111,78,55,0.35);
+  }
+
+  /* 底部彈窗 Sheet */
+  .sheet-backdrop {
+    position: fixed; inset: 0; z-index: 50;
+    background: rgba(44, 34, 30, 0.45);
+    display: flex; align-items: flex-end; justify-content: center;
+  }
+  .sheet {
+    background: var(--surface); width: 100%; max-width: 680px;
+    border-radius: 20px 20px 0 0; padding: 18px 16px 26px;
+    max-height: 85vh; overflow-y: auto;
+    box-shadow: 0 -4px 20px rgba(0,0,0,0.15);
+  }
+  .sheet-title { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
+  .sheet-msg { font-size: 14px; color: var(--text-muted); margin: 0 0 16px; line-height: 1.6; }
+
+  /* Toast */
+  #toast-container {
+    position: fixed; top: 70px; left: 50%; transform: translateX(-50%);
+    z-index: 60; width: calc(100% - 32px); max-width: 420px;
+    display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+  }
+  .toast {
+    background: #2C221E; color: #FFF; padding: 11px 16px;
+    border-radius: 12px; font-size: 14px; text-align: center;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.2);
+  }
+  .toast.error { background: var(--danger); }
+  .toast.success { background: var(--success); }
+
+  .empty-state {
+    text-align: center; padding: 32px 16px; color: var(--text-muted); font-size: 14px;
+  }
+  .pill-meta { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+  .draft-tag {
+    display: inline-block; font-size: 11px; color: var(--warn); background: var(--warn-bg);
+    padding: 2px 8px; border-radius: 999px; margin-left: 6px;
+  }
+  .mode-switch {
+    display: flex; background: var(--surface-alt); padding: 4px; border-radius: 10px;
+    margin-bottom: 14px; gap: 4px;
+  }
+  .mode-switch button {
+    flex: 1; border: none; background: transparent; min-height: 44px; padding: 8px; border-radius: 8px;
+    font-size: 13px; font-weight: 600; color: var(--text-muted); cursor: pointer;
+  }
+  .mode-switch button.active { background: var(--surface); color: var(--primary); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+  .adv-score-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 6px;
+  }
+  .adv-score-row span { font-size: 13px; font-weight: 600; min-width: 56px; }
+  .adv-score-row select { width: 96px; min-height: 44px; padding: 4px 8px; }
+</style>
+</head>
+<body>
+
+<header class="app-header">
+  <div id="header-left">
+    <h1 class="app-title" id="header-title">Coffee Explorer</h1>
+  </div>
+  <div id="header-right"></div>
+</header>
+
+<main id="app-main"></main>
+
+<div id="toast-container"></div>
+<div id="sheet-root"></div>
+
+<nav class="bottom-nav" aria-label="主要導覽">
+  <button class="nav-item active" data-tab="home"><span class="ico">☕</span><span>首頁</span></button>
+  <button class="nav-item" data-tab="cafes"><span class="ico">🏪</span><span>咖啡館</span></button>
+  <button class="nav-item nav-item-add" data-tab="quick"><span class="ico">＋</span><span>快速記</span></button>
+  <button class="nav-item" data-tab="explore"><span class="ico">🔍</span><span>探索</span></button>
+  <button class="nav-item" data-tab="settings"><span class="ico">⚙️</span><span>設定</span></button>
+</nav>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ================= 常數與設定 ================= */
+  const DB_NAME = 'CoffeeExplorerDB';
+  const DB_VERSION = 1;
+  const SCHEMA_VERSION = 1;
+  const TRASH_DAYS = 30;
+  const BACKUP_REMIND_DAYS = 14;
+  const FLAVOR_PRESETS = ['花香','柑橘','莓果','核果','熱帶水果','堅果','巧克力','焦糖','太妃糖','蜂蜜','茶感','草本','香料','酒香','奶香','發酵感'];
+  const CATEGORY_PRESETS = ['手沖','美式','拿鐵','卡布奇諾','小白','濃縮','冷萃','冰滴','特調','阿芙佳朵','其他'];
+  const BREW_PRESETS = ['V60手沖','錐形濾杯','平底濾杯','義式機','拉霸機','愛樂壓','聰明濾杯','法壓壺','虹吸','冷萃','冰滴','其他'];
+  const ROAST_PRESETS = ['極淺焙','淺焙','淺中焙','中焙','中深焙','深焙'];
+  const PROCESS_PRESETS = ['水洗','日曬','蜜處理','厭氧發酵','特殊發酵','濕剝法','其他'];
+  const NOTE_TAGS = ['值得模仿','值得研究','可以練習','不建議採用'];
+  const WISH_SOURCES = ['朋友推薦','網路搜尋','社群/IG','路過發現','雜誌/書籍','其他'];
+  const OBS_FIELDS = [
+    ['storefront','店面設計'],['flow','動線'],['counter','櫃檯'],['seating','座位'],
+    ['lightingMusic','燈光音樂'],['equipment','設備'],['orderFlow','點餐流程'],
+    ['serviceAttitude','服務態度'],['baristaSkill','咖啡師專業'],['menuDesign','菜單設計'],
+    ['display','商品陳列'],['brandFeature','品牌特色'],['customerExp','顧客體驗'],['businessModel','經營模式']
+  ];
+  const NOTE_FIELDS = [
+    ['learned','今天學到什麼'],['technique','值得學的技術'],['service','值得模仿的服務'],
+    ['business','值得研究的經營'],['equipment','值得認識的設備'],['improvement','可改進之處'],
+    ['practice','可帶回練習的事']
+  ];
+  const ADV_FIELDS = [
+    ['aroma','香氣'],['acidity','酸質'],['sweetness','甜感'],['bitterness','苦味'],
+    ['body','醇厚度'],['mouthfeel','口感'],['aftertaste','餘韻'],['balance','平衡度']
+  ];
+
+  /* ================= 工具函式 ================= */
+  const uid = () => 'id_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+  const nowIso = () => new Date().toISOString();
+  const todayStr = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  };
+  const fmtDate = iso => {
+    if (!iso) return '尚未紀錄';
+    const d = new Date(iso);
+    return isNaN(d) ? iso : `${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getDate()).padStart(2,'0')}`;
+  };
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  const daysBetween = (isoA, isoB) => Math.max(0, Math.floor((new Date(isoB) - new Date(isoA)) / 86400000));
+
+  function showToast(msg, type = 'info') {
+    const box = document.getElementById('toast-container');
+    const el = document.createElement('div');
+    el.className = 'toast' + (type === 'error' ? ' error' : type === 'success' ? ' success' : '');
+    el.textContent = msg;
+    box.appendChild(el);
+    setTimeout(() => el.remove(), 2800);
+  }
+
+  function openSheet(html) {
+    const root = document.getElementById('sheet-root');
+    root.innerHTML = `<div class="sheet-backdrop" id="sheet-bg"><div class="sheet" id="sheet-panel">${html}</div></div>`;
+    document.getElementById('sheet-bg').addEventListener('click', e => {
+      if (e.target.id === 'sheet-bg') closeSheet();
+    });
+  }
+  function closeSheet() { document.getElementById('sheet-root').innerHTML = ''; }
+
+  /* ================= IndexedDB 封裝 ================= */
+  let db = null;
+  function openDB() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = e => {
+        const d = e.target.result;
+        const make = (name, opts, idxs = []) => {
+          if (!d.objectStoreNames.contains(name)) {
+            const s = d.createObjectStore(name, opts);
+            idxs.forEach(([n, kp]) => s.createIndex(n, kp, { unique: false }));
+          }
+        };
+        make('cafes', { keyPath: 'id' }, [['name','name'],['region','region'],['deletedAt','deletedAt']]);
+        make('visits', { keyPath: 'id' }, [['cafeId','cafeId'],['visitDate','visitDate'],['deletedAt','deletedAt']]);
+        make('coffees', { keyPath: 'id' }, [['visitId','visitId'],['cafeId','cafeId'],['beanId','beanId'],['deletedAt','deletedAt']]);
+        make('beans', { keyPath: 'id' }, [['brand','brand'],['country','country'],['process','process'],['deletedAt','deletedAt']]);
+        make('notes', { keyPath: 'id' }, [['visitId','visitId'],['coffeeId','coffeeId'],['deletedAt','deletedAt']]);
+        make('photos', { keyPath: 'id' }, [['ownerType','ownerType'],['ownerId','ownerId'],['deletedAt','deletedAt']]);
+        make('wishlist', { keyPath: 'id' }, [['region','region'],['deletedAt','deletedAt']]);
+        make('meta', { keyPath: 'key' });
+      };
+      req.onsuccess = () => { db = req.result; resolve(db); };
+      req.onerror = () => reject(req.error || new Error('無法開啟 IndexedDB'));
+    });
+  }
+
+  function txStore(storeName, mode = 'readonly') {
+    return db.transaction(storeName, mode).objectStore(storeName);
+  }
+  const dbGet = (store, key) => new Promise((res, rej) => {
+    const r = txStore(store).get(key);
+    r.onsuccess = () => res(r.result ?? null);
+    r.onerror = () => rej(r.error);
+  });
+  const dbGetAll = store => new Promise((res, rej) => {
+    const r = txStore(store).getAll();
+    r.onsuccess = () => res(r.result || []);
+    r.onerror = () => rej(r.error);
+  });
+  const dbPut = (store, obj) => new Promise((res, rej) => {
+    const r = txStore(store, 'readwrite').put(obj);
+    r.onsuccess = () => res(obj);
+    r.onerror = () => rej(r.error);
+  });
+  const dbDel = (store, key) => new Promise((res, rej) => {
+    const r = txStore(store, 'readwrite').delete(key);
+    r.onsuccess = () => res(true);
+    r.onerror = () => rej(r.error);
+  });
+
+  async function getMeta(key, fallback = null) {
+    try { const r = await dbGet('meta', key); return r ? r.value : fallback; }
+    catch { return fallback; }
+  }
+  async function setMeta(key, value) {
+    try { await dbPut('meta', { key, value, updatedAt: nowIso() }); }
+    catch (e) { console.error('meta write error', e); }
+  }
+
+  /* ================= 照片壓縮與管理 ================= */
+  const photoUrlCache = new Map();
+  async function compressImageToBlob(file, maxSide = 1280, quality = 0.8) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('讀取圖片檔案失敗'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('解析圖片格式失敗'));
+        img.onload = () => {
+          let { width, height } = img;
+          if (width > maxSide || height > maxSide) {
+            if (width >= height) { height = Math.round(height * (maxSide / width)); width = maxSide; }
+            else { width = Math.round(width * (maxSide / height)); height = maxSide; }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width; canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+          canvas.toBlob(blob => {
+            if (!blob) return reject(new Error('圖片壓縮失敗'));
+            resolve(blob);
+          }, 'image/jpeg', quality);
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function savePhoto(file, ownerType, ownerId) {
+    const blob = await compressImageToBlob(file, 1280, 0.8);
+    const id = uid();
+    const rec = {
+      id, ownerType, ownerId, blob, mimeType: 'image/jpeg', sizeBytes: blob.size,
+      createdAt: nowIso(), updatedAt: nowIso(), deletedAt: null
+    };
+    await dbPut('photos', rec);
+    return id;
+  }
+
+  async function getPhotoUrl(photoId) {
+    if (!photoId) return null;
+    if (photoUrlCache.has(photoId)) return photoUrlCache.get(photoId);
+    const rec = await dbGet('photos', photoId);
+    if (!rec || !rec.blob) return null;
+    const url = URL.createObjectURL(rec.blob);
+    photoUrlCache.set(photoId, url);
+    return url;
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(r.result);
+      r.onerror = () => rej(r.error);
+      r.readAsDataURL(blob);
+    });
+  }
+  function base64ToBlob(dataUrl) {
+    const [head, body] = dataUrl.split(',');
+    const mime = (head.match(/:(.*?);/) || [])[1] || 'image/jpeg';
+    const bin = atob(body);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return new Blob([arr], { type: mime });
+  }
+
+  /* ================= 狀態管理與路由 ================= */
+  let route = { name: 'home', params: {} };
+  let cache = { cafes: [], visits: [], coffees: [], beans: [], notes: [], wishlist: [] };
+  let exploreSubTab = 'search';
+  let exploreFilter = {
+    keyword: '', region: '', dateFrom: '', dateTo: '',
+    country: '', process: '', category: '', flavor: '', minStar: '', noteTag: ''
+  };
+
+  async function refreshCache() {
+    const [cafes, visits, coffees, beans, notes, wishlist] = await Promise.all([
+      dbGetAll('cafes'), dbGetAll('visits'), dbGetAll('coffees'),
+      dbGetAll('beans'), dbGetAll('notes'), dbGetAll('wishlist')
+    ]);
+    cache = { cafes, visits, coffees, beans, notes, wishlist };
+  }
+
+  const active = arr => arr.filter(x => !x.deletedAt);
+
+  function setHeader(title, { back = null, rightHtml = '' } = {}) {
+    const left = document.getElementById('header-left');
+    if (back) {
+      left.innerHTML = `<button class="header-back" id="btn-hdr-back">‹ 返回</button>`;
+      document.getElementById('btn-hdr-back').onclick = back;
+    } else {
+      left.innerHTML = `<h1 class="app-title">${esc(title)}</h1>`;
+    }
+    document.getElementById('header-right').innerHTML = rightHtml;
+  }
+
+  function updateBottomNav(tab) {
+    document.querySelectorAll('.nav-item').forEach(b => {
+      b.classList.toggle('active', b.dataset.tab === tab);
+    });
+  }
+
+  async function navigate(name, params = {}) {
+    route = { name, params };
+    window.scrollTo(0, 0);
+    await refreshCache();
+    const main = document.getElementById('app-main');
+    if (name === 'home') { updateBottomNav('home'); await renderHome(main); }
+    else if (name === 'cafes') { updateBottomNav('cafes'); await renderCafes(main); }
+    else if (name === 'cafeDetail') { updateBottomNav('cafes'); await renderCafeDetail(main, params.id); }
+    else if (name === 'cafeForm') { updateBottomNav('cafes'); await renderCafeForm(main, params); }
+    else if (name === 'visitDetail') { updateBottomNav('cafes'); await renderVisitDetail(main, params.id); }
+    else if (name === 'visitForm') { updateBottomNav('cafes'); await renderVisitForm(main, params); }
+    else if (name === 'coffeeForm') { updateBottomNav('cafes'); await renderCoffeeForm(main, params); }
+    else if (name === 'explore') { updateBottomNav('explore'); renderExplorePlaceholder(main); }
+    else if (name === 'settings') { updateBottomNav('settings'); await renderSettings(main); }
+    else if (name === 'beans') { updateBottomNav('settings'); await renderBeans(main); }
+    else if (name === 'trash') { updateBottomNav('settings'); await renderTrash(main); }
+  }
+
+  /* ================= 1. 首頁 Dashboard ================= */
+  async function renderHome(main) {
+    setHeader('Coffee Explorer');
+    const cafes = active(cache.cafes);
+    const visits = active(cache.visits).sort((a,b) => (b.visitDate||'').localeCompare(a.visitDate||''));
+    const coffees = active(cache.coffees);
+    const favCafes = cafes.filter(c => c.isFavorite);
+    const lastBackupAt = await getMeta('lastBackupAt', null);
+    const diffDays = lastBackupAt ? daysBetween(lastBackupAt, nowIso()) : null;
+    const needBackup = !lastBackupAt || diffDays > BACKUP_REMIND_DAYS;
+
+    const backupMsg = lastBackupAt
+      ? `距上次備份 <strong>${diffDays} 天</strong>（${fmtDate(lastBackupAt)}）${needBackup ? '・建議立即備份' : ''}`
+      : '尚未建立備份（建議先備份一次）';
+
+    const recentHtml = visits.slice(0, 5).map(v => {
+      const c = cafes.find(x => x.id === v.cafeId);
+      const count = coffees.filter(cf => cf.visitId === v.id).length;
+      return `<div class="card" data-open-visit="${v.id}" style="cursor:pointer;">
+        <div class="card-title">${esc(c ? c.name : '未知店家')}</div>
+        <div class="card-sub">${esc(v.visitDate)} · ${count} 杯咖啡 ${c && c.region ? '· ' + esc(c.region) : ''}</div>
+      </div>`;
+    }).join('') || `<div class="card empty-state">尚未有探訪紀錄，點擊下方按鈕開始第一杯！</div>`;
+
+    const favHtml = favCafes.length
+      ? favCafes.map(c => `<span class="chip active" style="cursor:pointer;" data-open-cafe="${c.id}">★ ${esc(c.name)}</span>`).join('')
+      : `<span class="card-sub">在咖啡館詳情頁點選星號即可加入最愛</span>`;
+
+    main.innerHTML = `
+      <div class="banner ${needBackup ? 'banner-warn' : 'banner-ok'}">
+        <span>${backupMsg}</span>
+        <button class="btn btn-sm ${needBackup ? 'btn-primary' : 'btn-secondary'}" id="btn-home-backup">備份</button>
+      </div>
+      <div class="stats-grid">
+        <div class="stat-box"><div class="stat-num">${cafes.length}</div><div class="stat-label">探訪店家總數</div></div>
+        <div class="stat-box"><div class="stat-num">${coffees.length}</div><div class="stat-label">品嚐咖啡杯數</div></div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary" id="btn-q-visit">＋ 快速新增探店</button>
+        <button class="btn btn-secondary" id="btn-q-coffee">＋ 快速新增咖啡</button>
+      </div>
+      <div class="section-title">最愛咖啡館</div>
+      <div class="card"><div class="chips-wrap">${favHtml}</div></div>
+      <div class="section-title">最近探訪</div>
+      ${recentHtml}
+    `;
+    document.getElementById('btn-home-backup').onclick = () => openExportSheet();
+    document.getElementById('btn-q-visit').onclick = () => openQuickVisitPicker();
+    document.getElementById('btn-q-coffee').onclick = () => openQuickCoffeePicker();
+    main.querySelectorAll('[data-open-visit]').forEach(el => el.onclick = () => navigate('visitDetail', { id: el.dataset.openVisit }));
+    main.querySelectorAll('[data-open-cafe]').forEach(el => el.onclick = () => navigate('cafeDetail', { id: el.dataset.openCafe }));
+  }
+
+  /* ================= 2. 咖啡館列表與詳情 ================= */
+  async function renderCafes(main) {
+    setHeader('咖啡館', { rightHtml: `<button class="header-action" id="btn-add-cafe">＋ 新增店家</button>` });
+    document.getElementById('btn-add-cafe').onclick = () => navigate('cafeForm', { mode: 'new' });
+
+    const cafes = active(cache.cafes).sort((a,b) => (b.updatedAt||'').localeCompare(a.updatedAt||''));
+    if (!cafes.length) {
+      main.innerHTML = `<div class="card empty-state">還沒有建立任何咖啡館。<br><br><button class="btn btn-primary" id="btn-empty-cafe">新增第一家咖啡館</button></div>`;
+      document.getElementById('btn-empty-cafe').onclick = () => navigate('cafeForm', { mode: 'new' });
+      return;
+    }
+
+    const cards = [];
+    for (const c of cafes) {
+      const vCount = active(cache.visits).filter(v => v.cafeId === c.id).length;
+      const cfCount = active(cache.coffees).filter(cf => cf.cafeId === c.id).length;
+      const imgUrl = await getPhotoUrl(c.exteriorPhotoId);
+      cards.push(`<div class="card" data-open-cafe="${c.id}" style="cursor:pointer;">
+        <div class="list-card-inner">
+          ${imgUrl ? `<img class="list-thumb" src="${imgUrl}" alt="外觀照">` : `<div class="list-thumb" style="display:flex;align-items:center;justify-content:center;color:#A89888;">☕</div>`}
+          <div class="list-card-body">
+            <div class="card-title">${c.isFavorite ? '★ ' : ''}${esc(c.name)}</div>
+            <div class="card-sub">${esc(c.region || '未填地區')} · ${vCount} 次探訪 · ${cfCount} 杯</div>
+            ${c.highlight ? `<div class="pill-meta">${esc(c.highlight)}</div>` : ''}
+          </div>
+        </div>
+      </div>`);
+    }
+    main.innerHTML = cards.join('');
+    main.querySelectorAll('[data-open-cafe]').forEach(el => el.onclick = () => navigate('cafeDetail', { id: el.dataset.openCafe }));
+  }
+
+  async function renderCafeDetail(main, cafeId) {
+    const c = cache.cafes.find(x => x.id === cafeId && !x.deletedAt);
+    if (!c) { showToast('找不到此店家', 'error'); return navigate('cafes'); }
+
+    setHeader('', {
+      back: () => navigate('cafes'),
+      rightHtml: `<button class="header-action" id="btn-fav">${c.isFavorite ? '★ 已最愛' : '☆ 最愛'}</button>
+                  <button class="header-action" id="btn-edit-cafe">編輯</button>`
+    });
+    document.getElementById('btn-fav').onclick = async () => {
+      c.isFavorite = !c.isFavorite; c.updatedAt = nowIso();
+      await dbPut('cafes', c);
+      showToast(c.isFavorite ? '已加入最愛' : '已取消最愛', 'success');
+      renderCafeDetail(main, cafeId);
+    };
+    document.getElementById('btn-edit-cafe').onclick = () => navigate('cafeForm', { mode: 'edit', id: cafeId });
+
+    const extUrl = await getPhotoUrl(c.exteriorPhotoId);
+    const visits = active(cache.visits).filter(v => v.cafeId === cafeId).sort((a,b) => (b.visitDate||'').localeCompare(a.visitDate||''));
+    const envUrls = [];
+    for (const pid of (c.envPhotoIds || [])) {
+      const u = await getPhotoUrl(pid);
+      if (u) envUrls.push(u);
+    }
+
+    const mapHref = c.mapsUrl || ((c.lat != null && c.lng != null) ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.lat + ',' + c.lng)}` : '');
+
+    const visitsHtml = visits.map(v => {
+      const cnt = active(cache.coffees).filter(cf => cf.visitId === v.id).length;
+      const tot = v.spending && v.spending.total ? ` · $${v.spending.total}` : '';
+      return `<div class="card" data-open-visit="${v.id}" style="cursor:pointer;">
+        <div class="card-title">${esc(v.visitDate)} 探訪</div>
+        <div class="card-sub">品嚐 ${cnt} 杯咖啡${tot} ${v.waitingTime ? '· 等待 ' + esc(v.waitingTime) : ''}</div>
+      </div>`;
+    }).join('') || `<div class="card empty-state">尚無探訪紀錄</div>`;
+
+    main.innerHTML = `
+      <div class="card">
+        ${extUrl ? `<img src="${extUrl}" style="width:100%;max-height:220px;object-fit:cover;border-radius:10px;margin-bottom:10px;" alt="外觀照">` : ''}
+        <div class="card-title" style="font-size:20px;">${esc(c.name)}</div>
+        <div class="card-sub">${esc(c.region || '')} ${c.address ? '· ' + esc(c.address) : ''}</div>
+        ${(c.lat != null && c.lng != null) ? `<div class="pill-meta">座標：${Number(c.lat).toFixed(5)}, ${Number(c.lng).toFixed(5)}</div>` : ''}
+        ${mapHref ? `<div style="margin-top:10px;"><a class="btn btn-secondary btn-block" href="${esc(mapHref)}" target="_blank" rel="noopener">開啟 Google 地圖 →</a></div>` : ''}
+        ${envUrls.length ? `<div class="photo-preview-grid">${envUrls.map(u => `<img class="photo-thumb" src="${u}" alt="環境照">`).join('')}</div>` : ''}
+        <details class="accordion" style="margin-top:12px;margin-bottom:0;">
+          <summary>店家詳細資訊</summary>
+          <div class="acc-body card-sub" style="line-height:1.8;">
+            ${[
+              ['品牌定位', c.brandPositioning], ['裝潢風格', c.decorStyle], ['空間特色', c.spaceFeatures],
+              ['營業模式', c.businessModel], ['設備配置', c.equipment], ['菜單特色', c.menuFeatures],
+              ['價格定位', c.priceTier], ['主要客群', c.targetAudience], ['最大特色', c.highlight],
+              ['整體印象', c.impression]
+            ].filter(([,v]) => v).map(([k,v]) => `<div><strong>${k}：</strong>${esc(v)}</div>`).join('') || '尚未填寫細節'}
+          </div>
+        </details>
+      </div>
+      <div class="section-title">
+        <span>探訪紀錄 (${visits.length})</span>
+        <button class="btn btn-primary btn-sm" id="btn-add-visit">＋ 新增探訪</button>
+      </div>
+      ${visitsHtml}
+      <button class="btn btn-danger btn-block" id="btn-del-cafe" style="margin-top:16px;">刪除店家（移至垃圾桶）</button>
+    `;
+    document.getElementById('btn-add-visit').onclick = () => navigate('visitForm', { mode: 'new', cafeId });
+    main.querySelectorAll('[data-open-visit]').forEach(el => el.onclick = () => navigate('visitDetail', { id: el.dataset.openVisit }));
+    document.getElementById('btn-del-cafe').onclick = () => confirmSoftDeleteCafe(c);
+  }
+
+  /* ================= 店家表單 (含草稿、照片、GPS定位) ================= */
+  async function renderCafeForm(main, { mode, id }) {
+    const existing = mode === 'edit' ? cache.cafes.find(x => x.id === id) : null;
+    const draft = mode === 'new' ? await getMeta('draft_cafe', null) : null;
+    const data = existing ? { ...existing } : (draft || {
+      name:'', address:'', region:'', brandPositioning:'', decorStyle:'', spaceFeatures:'',
+      businessModel:'', equipment:'', menuFeatures:'', priceTier:'', targetAudience:'',
+      highlight:'', impression:'', mapsUrl:'', exteriorPhotoId: null, envPhotoIds: [], lat: null, lng: null
+    });
+    if (!Array.isArray(data.envPhotoIds)) data.envPhotoIds = [];
+
+    setHeader('', { back: () => existing ? navigate('cafeDetail', { id }) : navigate('cafes') });
+    const extUrl = await getPhotoUrl(data.exteriorPhotoId);
+    const envItems = [];
+    for (const pid of data.envPhotoIds) {
+      envItems.push({ pid, url: await getPhotoUrl(pid) });
+    }
+
+    main.innerHTML = `
+      <div class="card">
+        <div class="card-title">${mode === 'edit' ? '編輯咖啡館' : '新增咖啡館'} ${draft ? '<span class="draft-tag">已載入草稿</span>' : ''}</div>
+        <form id="form-cafe">
+          <div class="form-group">
+            <label class="form-label">店家名稱 <span class="req">*</span></label>
+            <input type="text" name="name" value="${esc(data.name)}" required placeholder="例如：某某珈琲">
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">地區</label>
+              <input type="text" name="region" value="${esc(data.region)}" placeholder="例如：中壢區">
+            </div>
+            <div class="form-group">
+              <label class="form-label">價格定位</label>
+              <input type="text" name="priceTier" value="${esc(data.priceTier)}" placeholder="例如：150–250">
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">地址</label>
+            <input type="text" name="address" value="${esc(data.address)}">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Google Maps 連結</label>
+            <input type="url" name="mapsUrl" value="${esc(data.mapsUrl)}" placeholder="https://maps.google.com/...">
+          </div>
+          <div class="form-group">
+            <label class="form-label">位置座標（選用）</label>
+            <button type="button" class="btn btn-secondary btn-block" id="btn-get-geo">📍 使用目前位置</button>
+            <div class="pill-meta" id="geo-status">${(data.lat != null && data.lng != null) ? `已記錄：${Number(data.lat).toFixed(5)}, ${Number(data.lng).toFixed(5)}` : '尚未取得座標'}</div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">外觀照（自動壓縮）</label>
+            <input type="file" accept="image/*" id="inp-ext-photo">
+            <div class="photo-preview-grid" id="ext-preview">
+              ${extUrl ? `<div class="photo-thumb-wrap"><img class="photo-thumb" src="${extUrl}"><button type="button" class="photo-del-btn" id="btn-del-ext">×</button></div>` : ''}
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">環境照（可多張）</label>
+            <input type="file" accept="image/*" multiple id="inp-env-photo">
+            <div class="photo-preview-grid" id="env-preview">
+              ${envItems.map(it => it.url ? `<div class="photo-thumb-wrap"><img class="photo-thumb" src="${it.url}"><button type="button" class="photo-del-btn" data-del-env="${it.pid}">×</button></div>` : '').join('')}
+            </div>
+          </div>
+          <details class="accordion">
+            <summary>更多店家屬性（品牌／設備／客群）</summary>
+            <div class="acc-body">
+              ${[
+                ['brandPositioning','品牌定位'],['decorStyle','裝潢風格'],['spaceFeatures','空間特色'],
+                ['businessModel','營業模式'],['equipment','設備配置'],['menuFeatures','菜單特色'],
+                ['targetAudience','主要客群'],['highlight','最大特色'],['impression','整體印象']
+              ].map(([k,l]) => `<div class="form-group"><label class="form-label">${l}</label><input type="text" name="${k}" value="${esc(data[k])}"></div>`).join('')}
+            </div>
+          </details>
+          <button type="submit" class="btn btn-primary btn-block">儲存咖啡館</button>
+        </form>
+      </div>
+    `;
+
+    const form = document.getElementById('form-cafe');
+    const saveDraft = () => {
+      if (mode !== 'new') return;
+      const fd = new FormData(form);
+      const next = { ...data };
+      fd.forEach((v, k) => next[k] = v);
+      setMeta('draft_cafe', next);
+    };
+    form.addEventListener('input', saveDraft);
+
+    document.getElementById('btn-get-geo').onclick = () => {
+      if (!navigator.geolocation) {
+        return showToast('此瀏覽器不支援定位功能', 'error');
+      }
+      const statusEl = document.getElementById('geo-status');
+      statusEl.textContent = '定位中，請稍候...';
+      navigator.geolocation.getCurrentPosition(
+        pos => {
+          data.lat = pos.coords.latitude;
+          data.lng = pos.coords.longitude;
+          statusEl.textContent = `已記錄：${data.lat.toFixed(5)}, ${data.lng.toFixed(5)}`;
+          saveDraft();
+          showToast('已取得目前位置座標', 'success');
+        },
+        err => {
+          const msg = err.code === 1 ? '未授權定位權限，可略過不填' : '無法取得位置，請稍後再試';
+          statusEl.textContent = msg;
+          showToast(msg, 'error');
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    };
+
+    const bindDelExt = () => {
+      const b = document.getElementById('btn-del-ext');
+      if (b) b.onclick = () => {
+        data.exteriorPhotoId = null;
+        document.getElementById('ext-preview').innerHTML = '';
+        saveDraft();
+      };
+    };
+    bindDelExt();
+
+    document.getElementById('inp-ext-photo').onchange = async e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const pid = await savePhoto(file, 'cafe_ext', data.id || 'temp');
+        data.exteriorPhotoId = pid;
+        const url = await getPhotoUrl(pid);
+        document.getElementById('ext-preview').innerHTML = `<div class="photo-thumb-wrap"><img class="photo-thumb" src="${url}"><button type="button" class="photo-del-btn" id="btn-del-ext">×</button></div>`;
+        bindDelExt(); saveDraft(); showToast('外觀照已壓縮暫存', 'success');
+      } catch (err) { showToast('照片處理失敗：' + err.message, 'error'); }
+    };
+
+    const bindDelEnv = () => {
+      document.querySelectorAll('[data-del-env]').forEach(b => {
+        b.onclick = () => {
+          const pid = b.dataset.delEnv;
+          data.envPhotoIds = data.envPhotoIds.filter(x => x !== pid);
+          b.parentElement.remove(); saveDraft();
+        };
+      });
+    };
+    bindDelEnv();
+
+    document.getElementById('inp-env-photo').onchange = async e => {
+      const files = Array.from(e.target.files || []);
+      for (const f of files) {
+        try {
+          const pid = await savePhoto(f, 'cafe_env', data.id || 'temp');
+          data.envPhotoIds.push(pid);
+          const url = await getPhotoUrl(pid);
+          const wrap = document.createElement('div');
+          wrap.className = 'photo-thumb-wrap';
+          wrap.innerHTML = `<img class="photo-thumb" src="${url}"><button type="button" class="photo-del-btn" data-del-env="${pid}">×</button>`;
+          document.getElementById('env-preview').appendChild(wrap);
+        } catch (err) { showToast('環境照處理失敗：' + err.message, 'error'); }
+      }
+      bindDelEnv(); saveDraft();
+    };
+
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const name = String(fd.get('name') || '').trim();
+      if (!name) return showToast('請輸入店家名稱', 'error');
+      const rec = {
+        ...data,
+        id: existing ? existing.id : uid(),
+        createdAt: existing ? existing.createdAt : nowIso(),
+        updatedAt: nowIso(),
+        deletedAt: null,
+        isFavorite: existing ? !!existing.isFavorite : false
+      };
+      fd.forEach((v, k) => rec[k] = String(v).trim());
+      try {
+        await dbPut('cafes', rec);
+        if (mode === 'new') await setMeta('draft_cafe', null);
+        showToast('已儲存咖啡館', 'success');
+        navigate('cafeDetail', { id: rec.id });
+      } catch (err) { showToast('儲存失敗：' + err.message, 'error'); }
+    };
+  }
+
+  /* ================= 3. 探訪詳情與表單 (含消費、體驗、14項經營觀察、學習筆記) ================= */
+  async function renderVisitDetail(main, visitId) {
+    const v = cache.visits.find(x => x.id === visitId && !x.deletedAt);
+    if (!v) { showToast('找不到此探訪紀錄', 'error'); return navigate('cafes'); }
+    const cafe = cache.cafes.find(x => x.id === v.cafeId);
+    const coffees = active(cache.coffees).filter(cf => cf.visitId === visitId);
+    const notes = active(cache.notes).filter(n => n.visitId === visitId);
+    const sp = v.spending || {};
+    const rt = v.ratings || {};
+    const obs = v.observation || {};
+    const obsFilled = OBS_FIELDS.filter(([k]) => obs[k]).length;
+
+    setHeader('', {
+      back: () => cafe ? navigate('cafeDetail', { id: cafe.id }) : navigate('home'),
+      rightHtml: `<button class="header-action" id="btn-edit-visit">編輯探訪</button>`
+    });
+    document.getElementById('btn-edit-visit').onclick = () => navigate('visitForm', { mode: 'edit', id: visitId });
+
+    const cfCards = [];
+    for (const cf of coffees) {
+      const url = await getPhotoUrl(cf.photoId);
+      const stars = '★'.repeat(cf.overallRating || 0) + '☆'.repeat(5 - (cf.overallRating || 0));
+      cfCards.push(`<div class="card" data-open-coffee="${cf.id}" style="cursor:pointer;">
+        <div class="list-card-inner">
+          ${url ? `<img class="list-thumb" src="${url}" alt="成品照">` : `<div class="list-thumb" style="display:flex;align-items:center;justify-content:center;color:#A89888;">☕</div>`}
+          <div class="list-card-body">
+            <div class="card-title">${esc(cf.name)}</div>
+            <div class="card-sub">${stars} ${cf.category ? '· ' + esc(cf.category) : ''} ${cf.price ? '· $' + esc(cf.price) : ''}</div>
+            ${(cf.flavorTags || []).length ? `<div class="pill-meta">${cf.flavorTags.map(t => `<span class="badge">${esc(t)}</span>`).join('')}</div>` : ''}
+          </div>
+        </div>
+      </div>`);
+    }
+
+    const notesHtml = notes.map(n => {
+      const targetCf = n.coffeeId ? coffees.find(x => x.id === n.coffeeId) : null;
+      const summary = n.learned || n.technique || n.service || n.business || n.equipment || n.improvement || n.practice || '點擊編輯筆記內容';
+      return `<div class="card" data-edit-note="${n.id}" style="cursor:pointer;">
+        <div class="card-title"><span class="badge">${esc(n.tag || '學習筆記')}</span>${targetCf ? esc(targetCf.name) : '整次探訪'}</div>
+        <div class="card-sub">${esc(summary)}</div>
+      </div>`;
+    }).join('') || `<div class="card empty-state">尚無學習筆記</div>`;
+
+    main.innerHTML = `
+      <div class="card">
+        <div class="card-title">${esc(cafe ? cafe.name : '未知店家')} · ${esc(v.visitDate)}</div>
+        <div class="card-sub">
+          ${v.waitingTime ? '等待：' + esc(v.waitingTime) + ' · ' : ''}
+          ${v.recommend === 'yes' ? '推薦 ✓' : v.recommend === 'no' ? '不推薦' : '普通'}
+          ${v.revisit === 'yes' ? ' · 會回訪' : ''}
+        </div>
+        <div class="pill-meta" style="margin-top:8px;">
+          消費 TWD：總額 <strong>$${sp.total || 0}</strong>（咖啡 $${sp.coffee || 0} / 餐點 $${sp.food || 0} / 其他 $${sp.other || 0}）
+        </div>
+        <div class="pill-meta">
+          體驗評分：服務 ${rt.service || '-'}★ · 環境 ${rt.env || '-'}★ · CP 值 ${rt.cp || '-'}★
+        </div>
+        <details class="accordion" style="margin-top:12px;margin-bottom:0;">
+          <summary>經營觀察（已填 ${obsFilled} / 14 項）</summary>
+          <div class="acc-body card-sub" style="line-height:1.8;">
+            ${OBS_FIELDS.filter(([k]) => obs[k]).map(([k, l]) => `<div><strong>${l}：</strong>${esc(obs[k])}</div>`).join('') || '尚未填寫經營觀察'}
+          </div>
+        </details>
+      </div>
+      <div class="section-title">
+        <span>本次品嚐咖啡 (${coffees.length})</span>
+        <button class="btn btn-primary btn-sm" id="btn-add-coffee">＋ 新增咖啡</button>
+      </div>
+      ${cfCards.join('') || `<div class="card empty-state">尚未記錄這次喝的咖啡</div>`}
+      <div class="section-title">
+        <span>學習筆記 (${notes.length})</span>
+        <button class="btn btn-secondary btn-sm" id="btn-add-note">＋ 新增筆記</button>
+      </div>
+      ${notesHtml}
+      <button class="btn btn-danger btn-block" id="btn-del-visit" style="margin-top:16px;">刪除此次探訪（移至垃圾桶）</button>
+    `;
+    document.getElementById('btn-add-coffee').onclick = () => navigate('coffeeForm', { mode: 'new', visitId, cafeId: v.cafeId });
+    document.getElementById('btn-add-note').onclick = () => openNoteSheet(null, visitId, coffees);
+    main.querySelectorAll('[data-open-coffee]').forEach(el => el.onclick = () => navigate('coffeeForm', { mode: 'edit', id: el.dataset.openCoffee, visitId, cafeId: v.cafeId }));
+    main.querySelectorAll('[data-edit-note]').forEach(el => el.onclick = () => {
+      const n = notes.find(x => x.id === el.dataset.editNote);
+      openNoteSheet(n, visitId, coffees);
+    });
+    document.getElementById('btn-del-visit').onclick = () => confirmSoftDeleteVisit(v);
+  }
+
+  async function renderVisitForm(main, { mode, id, cafeId }) {
+    const existing = mode === 'edit' ? cache.visits.find(x => x.id === id) : null;
+    const draft = mode === 'new' ? await getMeta('draft_visit', null) : null;
+    const data = existing ? JSON.parse(JSON.stringify(existing)) : (draft && draft.cafeId === cafeId ? draft : {
+      cafeId, visitDate: todayStr(), waitingTime: '', recommend: 'yes', revisit: 'yes',
+      spending: { coffee: 0, food: 0, other: 0, total: 0 },
+      ratings: { service: 4, env: 4, cp: 4 },
+      observation: {}
+    });
+    if (!data.spending) data.spending = { coffee: 0, food: 0, other: 0, total: 0 };
+    if (!data.ratings) data.ratings = { service: 4, env: 4, cp: 4 };
+    if (!data.observation) data.observation = {};
+    const cafe = cache.cafes.find(x => x.id === data.cafeId);
+
+    setHeader('', { back: () => existing ? navigate('visitDetail', { id }) : navigate('cafeDetail', { id: data.cafeId }) });
+    main.innerHTML = `
+      <div class="card">
+        <div class="card-title">${mode === 'edit' ? '編輯探訪' : '新增探訪'}（${esc(cafe ? cafe.name : '')}）</div>
+        <form id="form-visit">
+          <div class="form-group">
+            <label class="form-label">探訪日期 <span class="req">*</span></label>
+            <input type="date" name="visitDate" value="${esc(data.visitDate)}" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">等待時間</label>
+            <input type="text" name="waitingTime" value="${esc(data.waitingTime)}" placeholder="例如：約 10 分鐘">
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">是否推薦</label>
+              <select name="recommend">
+                <option value="yes" ${data.recommend==='yes'?'selected':''}>推薦</option>
+                <option value="mid" ${data.recommend==='mid'?'selected':''}>普通</option>
+                <option value="no" ${data.recommend==='no'?'selected':''}>不推薦</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">是否回訪</label>
+              <select name="revisit">
+                <option value="yes" ${data.revisit==='yes'?'selected':''}>會回訪</option>
+                <option value="maybe" ${data.revisit==='maybe'?'selected':''}>看情況</option>
+                <option value="no" ${data.revisit==='no'?'selected':''}>不會</option>
+              </select>
+            </div>
+          </div>
+
+          <details class="accordion" open>
+            <summary>消費明細（TWD 自動加總）</summary>
+            <div class="acc-body">
+              <div class="form-row">
+                <div class="form-group"><label class="form-label">咖啡金額</label><input type="number" data-sp="coffee" value="${data.spending.coffee || ''}" inputmode="numeric"></div>
+                <div class="form-group"><label class="form-label">餐點金額</label><input type="number" data-sp="food" value="${data.spending.food || ''}" inputmode="numeric"></div>
+              </div>
+              <div class="form-row">
+                <div class="form-group"><label class="form-label">其他金額</label><input type="number" data-sp="other" value="${data.spending.other || ''}" inputmode="numeric"></div>
+                <div class="form-group"><label class="form-label">總額（自動計算）</label><input type="number" id="sp-total" value="${data.spending.total || 0}" readonly></div>
+              </div>
+            </div>
+          </details>
+
+          <details class="accordion">
+            <summary>服務與環境體驗評分（1–5 星）</summary>
+            <div class="acc-body">
+              ${[['service','服務'],['env','環境'],['cp','CP 值']].map(([k,l]) => `
+                <div class="form-group">
+                  <label class="form-label">${l}</label>
+                  <div class="stars-row" data-rate-group="${k}">
+                    ${[1,2,3,4,5].map(n => `<button type="button" class="star-btn ${n <= (data.ratings[k]||0) ? 'active' : ''}" data-rate-k="${k}" data-rate-v="${n}">★</button>`).join('')}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </details>
+
+          <details class="accordion">
+            <summary>經營觀察（14 項）</summary>
+            <div class="acc-body">
+              ${OBS_FIELDS.map(([k,l]) => `<div class="form-group"><label class="form-label">${l}</label><input type="text" data-obs="${k}" value="${esc(data.observation[k])}"></div>`).join('')}
+            </div>
+          </details>
+
+          <button type="submit" class="btn btn-primary btn-block">儲存探訪</button>
+        </form>
+      </div>
+    `;
+
+    const form = document.getElementById('form-visit');
+    const calcSpending = () => {
+      let sum = 0;
+      form.querySelectorAll('[data-sp]').forEach(el => {
+        const val = Number(el.value || 0);
+        data.spending[el.dataset.sp] = val;
+        sum += val;
+      });
+      data.spending.total = sum;
+      document.getElementById('sp-total').value = sum;
+    };
+    const saveDraft = () => {
+      if (mode !== 'new') return;
+      const fd = new FormData(form);
+      fd.forEach((v,k) => data[k] = v);
+      form.querySelectorAll('[data-obs]').forEach(el => data.observation[el.dataset.obs] = el.value);
+      calcSpending();
+      setMeta('draft_visit', data);
+    };
+    form.addEventListener('input', () => { calcSpending(); saveDraft(); });
+    form.querySelectorAll('[data-rate-k]').forEach(btn => {
+      btn.onclick = () => {
+        const k = btn.dataset.rateK;
+        const val = Number(btn.dataset.rateV);
+        data.ratings[k] = val;
+        form.querySelectorAll(`[data-rate-k="${k}"]`).forEach(s => s.classList.toggle('active', Number(s.dataset.rateV) <= val));
+        saveDraft();
+      };
+    });
+
+    form.onsubmit = async e => {
+      e.preventDefault();
+      calcSpending();
+      form.querySelectorAll('[data-obs]').forEach(el => data.observation[el.dataset.obs] = String(el.value || '').trim());
+      const fd = new FormData(form);
+      const rec = {
+        ...data,
+        id: existing ? existing.id : uid(),
+        createdAt: existing ? existing.createdAt : nowIso(),
+        updatedAt: nowIso(),
+        deletedAt: null
+      };
+      fd.forEach((v,k) => rec[k] = String(v).trim());
+      try {
+        await dbPut('visits', rec);
+        if (mode === 'new') await setMeta('draft_visit', null);
+        showToast('已儲存探訪紀錄', 'success');
+        navigate('visitDetail', { id: rec.id });
+      } catch (err) { showToast('儲存失敗：' + err.message, 'error'); }
+    };
+  }
+
+  /* ================= 學習筆記 Sheet ================= */
+  function openNoteSheet(note, visitId, coffees) {
+    const n = note ? { ...note } : {
+      visitId, coffeeId: '', tag: NOTE_TAGS[0],
+      learned:'', technique:'', service:'', business:'', equipment:'', improvement:'', practice:''
+    };
+    openSheet(`
+      <div class="sheet-title">${note ? '編輯學習筆記' : '新增學習筆記'}</div>
+      <form id="form-note">
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">類型標籤</label>
+            <select name="tag">${NOTE_TAGS.map(t => `<option value="${t}" ${n.tag===t?'selected':''}>${t}</option>`).join('')}</select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">關聯項目</label>
+            <select name="coffeeId">
+              <option value="">整次探訪</option>
+              ${coffees.map(cf => `<option value="${cf.id}" ${n.coffeeId===cf.id?'selected':''}>${esc(cf.name)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        ${NOTE_FIELDS.map(([k,l]) => `<div class="form-group"><label class="form-label">${l}</label><textarea name="${k}" style="min-height:56px;">${esc(n[k])}</textarea></div>`).join('')}
+        <button type="submit" class="btn btn-primary btn-block">儲存學習筆記</button>
+        ${note ? `<button type="button" class="btn btn-danger btn-block" id="btn-del-note" style="margin-top:8px;">刪除此筆記（移至垃圾桶）</button>` : ''}
+      </form>
+    `);
+    document.getElementById('form-note').onsubmit = async e => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const rec = {
+        ...n,
+        id: note ? note.id : uid(),
+        createdAt: note ? note.createdAt : nowIso(),
+        updatedAt: nowIso(),
+        deletedAt: null
+      };
+      fd.forEach((v,k) => rec[k] = String(v).trim());
+      await dbPut('notes', rec);
+      closeSheet(); showToast('已儲存學習筆記', 'success');
+      navigate('visitDetail', { id: visitId });
+    };
+    const delBtn = document.getElementById('btn-del-note');
+    if (delBtn) delBtn.onclick = async () => {
+      note.deletedAt = nowIso(); note.updatedAt = nowIso();
+      await dbPut('notes', note);
+      closeSheet(); showToast('筆記已移至垃圾桶', 'success');
+      navigate('visitDetail', { id: visitId });
+    };
+  }
+
+  /* ================= 4. 咖啡紀錄表單 (支援快速模式＋記憶上次選項) ================= */
+  async function renderCoffeeForm(main, { mode, id, visitId, cafeId }) {
+    const existing = mode === 'edit' ? cache.coffees.find(x => x.id === id) : null;
+    const lastSel = await getMeta('lastSelections', {});
+    const draft = mode === 'new' ? await getMeta('draft_coffee', null) : null;
+    const data = existing ? JSON.parse(JSON.stringify(existing)) : (draft && draft.visitId === visitId ? draft : {
+      visitId, cafeId, beanId: '', name: '', category: lastSel.category || '手沖', price: '',
+      brewMethod: lastSel.brewMethod || 'V60手沖', baristaIntro: '', photoId: null,
+      overallRating: 4, flavorTags: [], firstSip: '', coolingChange: '', favoriteFlavor: '',
+      dislike: '', personalSummary: '',
+      beanSnapshot: {
+        brand:'', country: lastSel.country || '', region:'', farm:'', variety:'',
+        process: lastSel.process || '', roastLevel:'', roastDate:''
+      },
+      advanced: {}
+    });
+    if (!Array.isArray(data.flavorTags)) data.flavorTags = [];
+    if (!data.beanSnapshot) data.beanSnapshot = {};
+    if (!data.advanced) data.advanced = {};
+
+    let isQuick = mode === 'new';
+    const beans = active(cache.beans);
+    const photoUrl = await getPhotoUrl(data.photoId);
+
+    setHeader('', { back: () => navigate('visitDetail', { id: visitId }) });
+
+    const renderBody = () => {
+      main.innerHTML = `
+        <div class="card">
+          <div class="card-title">${mode === 'edit' ? '編輯咖啡' : '新增咖啡'} ${draft ? '<span class="draft-tag">已載入草稿</span>' : ''}</div>
+          ${mode === 'new' ? `
+            <div class="mode-switch">
+              <button type="button" id="m-quick" class="${isQuick?'active':''}">快速模式（名稱+星等+照片）</button>
+              <button type="button" id="m-full" class="${!isQuick?'active':''}">完整欄位</button>
+            </div>` : ''}
+          <form id="form-coffee">
+            <div class="form-group">
+              <label class="form-label">咖啡名稱 <span class="req">*</span></label>
+              <input type="text" name="name" value="${esc(data.name)}" required placeholder="例如：衣索比亞 耶加雪菲">
+            </div>
+            <div class="form-group">
+              <label class="form-label">總評（1–5 星）</label>
+              <div class="stars-row" id="star-picker">
+                ${[1,2,3,4,5].map(n => `<button type="button" class="star-btn ${n <= (data.overallRating||0) ? 'active' : ''}" data-star="${n}">★</button>`).join('')}
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">成品照（自動壓縮）</label>
+              <input type="file" accept="image/*" id="inp-cf-photo">
+              <div class="photo-preview-grid" id="cf-preview">
+                ${photoUrl ? `<div class="photo-thumb-wrap"><img class="photo-thumb" src="${photoUrl}"><button type="button" class="photo-del-btn" id="btn-del-cf-photo">×</button></div>` : ''}
+              </div>
+            </div>
+            <div class="${isQuick ? 'hidden' : ''}" id="full-fields">
+              <div class="form-row">
+                <div class="form-group">
+                  <label class="form-label">種類</label>
+                  <select name="category">${CATEGORY_PRESETS.map(c => `<option value="${c}" ${data.category===c?'selected':''}>${c}</option>`).join('')}</select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">價格 (TWD)</label>
+                  <input type="number" name="price" value="${esc(data.price)}" inputmode="numeric">
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label">沖煮方式</label>
+                <select name="brewMethod">${BREW_PRESETS.map(b => `<option value="${b}" ${data.brewMethod===b?'selected':''}>${b}</option>`).join('')}</select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">風味標籤（可多選）</label>
+                <div class="chips-wrap" id="flavor-chips">
+                  ${FLAVOR_PRESETS.map(f => `<button type="button" class="chip ${data.flavorTags.includes(f)?'active':''}" data-flavor="${f}">${f}</button>`).join('')}
+                </div>
+              </div>
+              <details class="accordion">
+                <summary>咖啡豆資訊（可選既有豆庫或手填）</summary>
+                <div class="acc-body">
+                  <div class="form-group">
+                    <label class="form-label">從豆庫選擇</label>
+                    <select id="sel-bean" name="beanId">
+                      <option value="">-- 手動填寫 --</option>
+                      ${beans.map(b => `<option value="${b.id}" ${data.beanId===b.id?'selected':''}>${esc((b.brand?b.brand+' ':'') + (b.name||b.country))}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div class="form-row">
+                    <div class="form-group"><label class="form-label">烘豆品牌</label><input type="text" data-bs="brand" value="${esc(data.beanSnapshot.brand)}"></div>
+                    <div class="form-group"><label class="form-label">產國</label><input type="text" data-bs="country" value="${esc(data.beanSnapshot.country)}" placeholder="例如：衣索比亞"></div>
+                  </div>
+                  <div class="form-row">
+                    <div class="form-group"><label class="form-label">產區</label><input type="text" data-bs="region" value="${esc(data.beanSnapshot.region)}"></div>
+                    <div class="form-group"><label class="form-label">莊園</label><input type="text" data-bs="farm" value="${esc(data.beanSnapshot.farm)}"></div>
+                  </div>
+                  <div class="form-row">
+                    <div class="form-group"><label class="form-label">品種</label><input type="text" data-bs="variety" value="${esc(data.beanSnapshot.variety)}"></div>
+                    <div class="form-group"><label class="form-label">處理法</label>
+                      <select data-bs="process"><option value="">未填</option>${PROCESS_PRESETS.map(p => `<option value="${p}" ${data.beanSnapshot.process===p?'selected':''}>${p}</option>`).join('')}</select>
+                    </div>
+                  </div>
+                  <div class="form-row">
+                    <div class="form-group"><label class="form-label">烘焙度</label>
+                      <select data-bs="roastLevel"><option value="">未填</option>${ROAST_PRESETS.map(r => `<option value="${r}" ${data.beanSnapshot.roastLevel===r?'selected':''}>${r}</option>`).join('')}</select>
+                    </div>
+                    <div class="form-group"><label class="form-label">烘焙日期</label><input type="date" data-bs="roastDate" value="${esc(data.beanSnapshot.roastDate)}"></div>
+                  </div>
+                </div>
+              </details>
+              <div class="form-group"><label class="form-label">咖啡師介紹</label><textarea name="baristaIntro">${esc(data.baristaIntro)}</textarea></div>
+              <div class="form-group"><label class="form-label">第一口印象</label><input type="text" name="firstSip" value="${esc(data.firstSip)}"></div>
+              <div class="form-group"><label class="form-label">冷卻後變化</label><input type="text" name="coolingChange" value="${esc(data.coolingChange)}"></div>
+              <div class="form-group"><label class="form-label">最喜歡的風味</label><input type="text" name="favoriteFlavor" value="${esc(data.favoriteFlavor)}"></div>
+              <div class="form-group"><label class="form-label">不喜歡的地方</label><input type="text" name="dislike" value="${esc(data.dislike)}"></div>
+              <div class="form-group"><label class="form-label">個人總評</label><textarea name="personalSummary">${esc(data.personalSummary)}</textarea></div>
+              <details class="accordion">
+                <summary>進階感官評分（預設摺疊）</summary>
+                <div class="acc-body">
+                  ${ADV_FIELDS.map(([k,l]) => {
+                    const cur = data.advanced[k] || { score: '', note: '' };
+                    return `<div class="form-group">
+                      <div class="adv-score-row">
+                        <span>${l}</span>
+                        <select data-adv-s="${k}">
+                          <option value="">-</option>
+                          ${[1,2,3,4,5].map(n => `<option value="${n}" ${String(cur.score)===String(n)?'selected':''}>${n} 分</option>`).join('')}
+                        </select>
+                      </div>
+                      <input type="text" data-adv-n="${k}" value="${esc(cur.note)}" placeholder="${l}補充文字">
+                    </div>`;
+                  }).join('')}
+                </div>
+              </details>
+            </div>
+            <button type="submit" class="btn btn-primary btn-block">儲存咖啡紀錄</button>
+            ${mode === 'edit' ? `<button type="button" class="btn btn-danger btn-block" id="btn-del-cf" style="margin-top:10px;">刪除此杯咖啡（移至垃圾桶）</button>` : ''}
+          </form>
+        </div>
+      `;
+
+      const form = document.getElementById('form-coffee');
+      const syncFromDom = () => {
+        const fd = new FormData(form);
+        fd.forEach((v, k) => { if (k !== 'beanId') data[k] = v; else data.beanId = v; });
+        form.querySelectorAll('[data-bs]').forEach(el => data.beanSnapshot[el.dataset.bs] = el.value);
+        form.querySelectorAll('[data-adv-s]').forEach(el => {
+          const k = el.dataset.advS;
+          data.advanced[k] = data.advanced[k] || {};
+          data.advanced[k].score = el.value;
+        });
+        form.querySelectorAll('[data-adv-n]').forEach(el => {
+          const k = el.dataset.advN;
+          data.advanced[k] = data.advanced[k] || {};
+          data.advanced[k].note = el.value;
+        });
+      };
+      const saveDraft = () => { syncFromDom(); if (mode === 'new') setMeta('draft_coffee', data); };
+
+      if (mode === 'new') {
+        document.getElementById('m-quick').onclick = () => { syncFromDom(); isQuick = true; renderBody(); };
+        document.getElementById('m-full').onclick = () => { syncFromDom(); isQuick = false; renderBody(); };
+      }
+
+      form.addEventListener('input', saveDraft);
+      document.querySelectorAll('#star-picker .star-btn').forEach(b => {
+        b.onclick = () => {
+          data.overallRating = Number(b.dataset.star);
+          document.querySelectorAll('#star-picker .star-btn').forEach(s => s.classList.toggle('active', Number(s.dataset.star) <= data.overallRating));
+          saveDraft();
+        };
+      });
+      document.querySelectorAll('#flavor-chips .chip').forEach(ch => {
+        ch.onclick = () => {
+          const f = ch.dataset.flavor;
+          if (data.flavorTags.includes(f)) data.flavorTags = data.flavorTags.filter(x => x !== f);
+          else data.flavorTags.push(f);
+          ch.classList.toggle('active');
+          saveDraft();
+        };
+      });
+
+      const selBean = document.getElementById('sel-bean');
+      if (selBean) selBean.onchange = () => {
+        const b = beans.find(x => x.id === selBean.value);
+        if (b) {
+          ['brand','country','region','farm','variety','process','roastLevel','roastDate'].forEach(k => {
+            data.beanSnapshot[k] = b[k] || '';
+            const inp = form.querySelector(`[data-bs="${k}"]`);
+            if (inp) inp.value = data.beanSnapshot[k];
+          });
+          showToast('已帶入豆庫資訊', 'success');
+        }
+        saveDraft();
+      };
+
+      const bindDelPhoto = () => {
+        const b = document.getElementById('btn-del-cf-photo');
+        if (b) b.onclick = () => { data.photoId = null; document.getElementById('cf-preview').innerHTML = ''; saveDraft(); };
+      };
+      bindDelPhoto();
+
+      document.getElementById('inp-cf-photo').onchange = async e => {
+        const f = e.target.files[0]; if (!f) return;
+        try {
+          const pid = await savePhoto(f, 'coffee', data.id || 'temp');
+          data.photoId = pid;
+          const url = await getPhotoUrl(pid);
+          document.getElementById('cf-preview').innerHTML = `<div class="photo-thumb-wrap"><img class="photo-thumb" src="${url}"><button type="button" class="photo-del-btn" id="btn-del-cf-photo">×</button></div>`;
+          bindDelPhoto(); saveDraft(); showToast('咖啡成品照已壓縮暫存', 'success');
+        } catch (err) { showToast('照片失敗：' + err.message, 'error'); }
+      };
+
+      if (mode === 'edit') {
+        document.getElementById('btn-del-cf').onclick = () => {
+          openSheet(`
+            <div class="sheet-title">刪除此杯咖啡？</div>
+            <p class="sheet-msg">將移至垃圾桶保留 30 天，期間可隨時還原。</p>
+            <div class="btn-row">
+              <button class="btn btn-secondary" onclick="document.getElementById('sheet-root').innerHTML=''">取消</button>
+              <button class="btn btn-danger" id="cf-del-ok">確認刪除</button>
+            </div>
+          `);
+          document.getElementById('cf-del-ok').onclick = async () => {
+            existing.deletedAt = nowIso(); existing.updatedAt = nowIso();
+            await dbPut('coffees', existing);
+            closeSheet(); showToast('已移至垃圾桶', 'success');
+            navigate('visitDetail', { id: visitId });
+          };
+        };
+      }
+
+      form.onsubmit = async e => {
+        e.preventDefault();
+        syncFromDom();
+        if (!String(data.name || '').trim()) return showToast('請輸入咖啡名稱', 'error');
+        const rec = {
+          ...data,
+          name: String(data.name).trim(),
+          id: existing ? existing.id : uid(),
+          createdAt: existing ? existing.createdAt : nowIso(),
+          updatedAt: nowIso(),
+          deletedAt: null
+        };
+        try {
+          await dbPut('coffees', rec);
+          await setMeta('lastSelections', {
+            ...lastSel,
+            category: rec.category,
+            brewMethod: rec.brewMethod,
+            country: (rec.beanSnapshot && rec.beanSnapshot.country) || lastSel.country || '',
+            process: (rec.beanSnapshot && rec.beanSnapshot.process) || lastSel.process || ''
+          });
+          if (mode === 'new') await setMeta('draft_coffee', null);
+          showToast('已儲存咖啡紀錄', 'success');
+          navigate('visitDetail', { id: visitId });
+        } catch (err) { showToast('儲存失敗：' + err.message, 'error'); }
+      };
+    };
+    renderBody();
+  }
+
+  /* ================= 快速選擇器（底部彈窗） ================= */
+  function openQuickMenu() {
+    openSheet(`
+      <div class="sheet-title">快速新增</div>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <button class="btn btn-primary btn-block" id="qm-coffee">☕ 快速記一杯咖啡</button>
+        <button class="btn btn-secondary btn-block" id="qm-visit">📍 新增一次探店</button>
+        <button class="btn btn-secondary btn-block" id="qm-cafe">🏪 新增一家咖啡館</button>
+        <button class="btn btn-secondary btn-block" id="qm-wish">⭐ 加入想去清單</button>
+      </div>
+    `);
+    document.getElementById('qm-coffee').onclick = () => { closeSheet(); openQuickCoffeePicker(); };
+    document.getElementById('qm-visit').onclick = () => { closeSheet(); openQuickVisitPicker(); };
+    document.getElementById('qm-cafe').onclick = () => { closeSheet(); navigate('cafeForm', { mode: 'new' }); };
+    document.getElementById('qm-wish').onclick = () => { closeSheet(); openWishSheet(null); };
+  }
+
+  function openQuickVisitPicker() {
+    const cafes = active(cache.cafes);
+    if (!cafes.length) { showToast('請先新增一家咖啡館'); return navigate('cafeForm', { mode: 'new' }); }
+    openSheet(`
+      <div class="sheet-title">選擇要探訪的店家</div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        ${cafes.map(c => `<button class="btn btn-secondary btn-block" data-pick-cafe="${c.id}">${esc(c.name)}</button>`).join('')}
+        <button class="btn btn-primary btn-block" id="qp-new-cafe">＋ 新增其他店家</button>
+      </div>
+    `);
+    document.querySelectorAll('[data-pick-cafe]').forEach(b => b.onclick = () => { closeSheet(); navigate('visitForm', { mode: 'new', cafeId: b.dataset.pickCafe }); });
+    document.getElementById('qp-new-cafe').onclick = () => { closeSheet(); navigate('cafeForm', { mode: 'new' }); };
+  }
+
+  function openQuickCoffeePicker() {
+    const visits = active(cache.visits).sort((a,b) => (b.visitDate||'').localeCompare(a.visitDate||''));
+    if (!visits.length) { showToast('請先建立一次探訪紀錄'); return openQuickVisitPicker(); }
+    openSheet(`
+      <div class="sheet-title">選擇此次咖啡所屬探訪</div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        ${visits.slice(0,10).map(v => {
+          const c = cache.cafes.find(x => x.id === v.cafeId);
+          return `<button class="btn btn-secondary btn-block" data-pick-visit="${v.id}" data-pick-cafe="${v.cafeId}">${esc(c ? c.name : '未知')} · ${esc(v.visitDate)}</button>`;
+        }).join('')}
+      </div>
+    `);
+    document.querySelectorAll('[data-pick-visit]').forEach(b => b.onclick = () => {
+      closeSheet();
+      navigate('coffeeForm', { mode: 'new', visitId: b.dataset.pickVisit, cafeId: b.dataset.pickCafe });
+    });
+  }
+
+  /* ================= 軟刪除連帶提示 ================= */
+  function confirmSoftDeleteCafe(cafe) {
+    const vList = active(cache.visits).filter(v => v.cafeId === cafe.id);
+    const cfList = active(cache.coffees).filter(cf => cf.cafeId === cafe.id);
+    openSheet(`
+      <div class="sheet-title">確認刪除「${esc(cafe.name)}」？</div>
+      <p class="sheet-msg">此操作將連帶刪除 <strong>${vList.length} 次探訪</strong> 與 <strong>${cfList.length} 杯咖啡</strong>。<br>項目將先移入「垃圾桶」保留 30 天，期間可隨時還原。</p>
+      <div class="btn-row">
+        <button class="btn btn-secondary" onclick="document.getElementById('sheet-root').innerHTML=''">取消</button>
+        <button class="btn btn-danger" id="btn-confirm-del-cafe">確認刪除</button>
+      </div>
+    `);
+    document.getElementById('btn-confirm-del-cafe').onclick = async () => {
+      const ts = nowIso();
+      cafe.deletedAt = ts; cafe.updatedAt = ts; await dbPut('cafes', cafe);
+      for (const v of vList) { v.deletedAt = ts; v.updatedAt = ts; await dbPut('visits', v); }
+      for (const cf of cfList) { cf.deletedAt = ts; cf.updatedAt = ts; await dbPut('coffees', cf); }
+      closeSheet(); showToast('已移至垃圾桶', 'success');
+      navigate('cafes');
+    };
+  }
+
+  function confirmSoftDeleteVisit(visit) {
+    const cfList = active(cache.coffees).filter(cf => cf.visitId === visit.id);
+    openSheet(`
+      <div class="sheet-title">確認刪除此次探訪？</div>
+      <p class="sheet-msg">此操作將連帶刪除 <strong>${cfList.length} 杯咖啡</strong>。<br>項目將移入「垃圾桶」保留 30 天，可還原。</p>
+      <div class="btn-row">
+        <button class="btn btn-secondary" onclick="document.getElementById('sheet-root').innerHTML=''">取消</button>
+        <button class="btn btn-danger" id="btn-confirm-del-visit">確認刪除</button>
+      </div>
+    `);
+    document.getElementById('btn-confirm-del-visit').onclick = async () => {
+      const ts = nowIso();
+      visit.deletedAt = ts; visit.updatedAt = ts; await dbPut('visits', visit);
+      for (const cf of cfList) { cf.deletedAt = ts; cf.updatedAt = ts; await dbPut('coffees', cf); }
+      closeSheet(); showToast('已移至垃圾桶', 'success');
+      navigate('cafeDetail', { id: visit.cafeId });
+    };
+  }
+
+  /* ================= 探索：多條件搜尋 ＋ 個人統計 ＋ 想去清單 ================= */
+  function renderExplorePlaceholder(main) {
+    setHeader('探索與統計');
+    const cafes = active(cache.cafes);
+    const visits = active(cache.visits);
+    const coffees = active(cache.coffees);
+    const notes = active(cache.notes);
+    const wishlist = active(cache.wishlist).sort((a,b) => (b.updatedAt||'').localeCompare(a.updatedAt||''));
+
+    const tabHtml = `
+      <div class="mode-switch">
+        <button type="button" id="exp-tab-search" class="${exploreSubTab === 'search' ? 'active' : ''}">多條件搜尋</button>
+        <button type="button" id="exp-tab-stats" class="${exploreSubTab === 'stats' ? 'active' : ''}">個人統計</button>
+        <button type="button" id="exp-tab-wish" class="${exploreSubTab === 'wish' ? 'active' : ''}">想去清單</button>
+      </div>
+    `;
+
+    if (exploreSubTab === 'wish') {
+      const wishHtml = wishlist.map(w => `
+        <div class="card">
+          <div class="card-title">${esc(w.name)}</div>
+          <div class="card-sub">${esc(w.region || '未填地區')} ${w.source ? '· 來源：' + esc(w.source) : ''}</div>
+          ${w.note ? `<div class="pill-meta">${esc(w.note)}</div>` : ''}
+          ${w.mapsUrl ? `<div class="pill-meta"><a href="${esc(w.mapsUrl)}" target="_blank" rel="noopener" style="color:var(--primary);font-weight:600;">開啟地圖 →</a></div>` : ''}
+          <div class="btn-row" style="margin-top:10px;margin-bottom:0;">
+            <button type="button" class="btn btn-primary btn-sm" data-wish-convert="${w.id}">一鍵轉為探訪</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-wish-edit="${w.id}">編輯 / 刪除</button>
+          </div>
+        </div>
+      `).join('') || `<div class="card empty-state">想去清單是空的，新增一家有興趣的咖啡館吧！</div>`;
+
+      main.innerHTML = tabHtml + `
+        <button type="button" class="btn btn-primary btn-block" id="btn-add-wish" style="margin-bottom:12px;">＋ 新增想去店家</button>
+        ${wishHtml}
+      `;
+      document.getElementById('btn-add-wish').onclick = () => openWishSheet(null);
+      main.querySelectorAll('[data-wish-edit]').forEach(b => b.onclick = () => openWishSheet(wishlist.find(x => x.id === b.dataset.wishEdit)));
+      main.querySelectorAll('[data-wish-convert]').forEach(b => b.onclick = () => convertWishToVisit(wishlist.find(x => x.id === b.dataset.wishConvert)));
+    } else if (exploreSubTab === 'stats') {
+      const countMap = arr => {
+        const m = {};
+        arr.filter(Boolean).forEach(x => { m[x] = (m[x] || 0) + 1; });
+        return Object.entries(m).sort((a, b) => b[1] - a[1]);
+      };
+      const barBlock = (title, entries) => {
+        if (!entries.length) {
+          return `<div class="card"><div class="card-title">${title}</div><div class="card-sub">尚無足夠資料</div></div>`;
+        }
+        const max = entries[0][1] || 1;
+        return `<div class="card">
+          <div class="card-title">${title}</div>
+          ${entries.slice(0, 6).map(([k, v]) => `
+            <div style="margin-top:8px;">
+              <div style="display:flex;justify-content:space-between;font-size:13px;">
+                <span>${esc(k)}</span><strong>${v}</strong>
+              </div>
+              <div style="background:var(--surface-alt);border-radius:6px;height:8px;overflow:hidden;margin-top:3px;">
+                <div style="background:var(--primary);height:100%;width:${Math.round((v / max) * 100)}%;"></div>
+              </div>
+            </div>
+          `).join('')}
+        </div>`;
+      };
+
+      const totalSpendList = visits.map(v => Number((v.spending && v.spending.total) || 0)).filter(n => n > 0);
+      const avgSpend = totalSpendList.length ? Math.round(totalSpendList.reduce((a, b) => a + b, 0) / totalSpendList.length) : 0;
+
+      const countryRank = countMap(coffees.map(cf => (cf.beanSnapshot && cf.beanSnapshot.country) || ''));
+      const processRank = countMap(coffees.map(cf => (cf.beanSnapshot && cf.beanSnapshot.process) || ''));
+      const catRank = countMap(coffees.map(cf => cf.category || ''));
+      const allFlavors = [];
+      coffees.forEach(cf => (cf.flavorTags || []).forEach(f => allFlavors.push(f)));
+      const flavorRank = countMap(allFlavors);
+      const learnCafeNames = notes.map(n => {
+        const v = visits.find(x => x.id === n.visitId);
+        const c = v ? cafes.find(x => x.id === v.cafeId) : null;
+        return c ? c.name : '';
+      });
+      const learnCafeRank = countMap(learnCafeNames);
+
+      main.innerHTML = tabHtml + `
+        <div class="stats-grid">
+          <div class="stat-box"><div class="stat-num">${cafes.length}</div><div class="stat-label">探訪店數</div></div>
+          <div class="stat-box"><div class="stat-num">${coffees.length}</div><div class="stat-label">品嚐杯數</div></div>
+          <div class="stat-box"><div class="stat-num">${notes.length}</div><div class="stat-label">學習筆記數</div></div>
+          <div class="stat-box"><div class="stat-num">$${avgSpend}</div><div class="stat-label">平均單次消費</div></div>
+        </div>
+        ${barBlock('最愛風味標籤', flavorRank)}
+        ${barBlock('最常品嚐產國', countryRank)}
+        ${barBlock('最常遇到處理法', processRank)}
+        ${barBlock('最愛咖啡種類', catRank)}
+        ${barBlock('最值得學習的店家（依筆記數）', learnCafeRank)}
+      `;
+    } else {
+      const uniq = arr => Array.from(new Set(arr.filter(Boolean))).sort();
+      const regions = uniq(cafes.map(c => c.region));
+      const countries = uniq(coffees.map(cf => (cf.beanSnapshot && cf.beanSnapshot.country) || ''));
+      const processes = uniq(coffees.map(cf => (cf.beanSnapshot && cf.beanSnapshot.process) || ''));
+      const categories = uniq(coffees.map(cf => cf.category));
+      const f = exploreFilter;
+      const kw = f.keyword.trim().toLowerCase();
+
+      const matchedCoffees = coffees.filter(cf => {
+        const v = visits.find(x => x.id === cf.visitId);
+        const c = cafes.find(x => x.id === cf.cafeId);
+        const bs = cf.beanSnapshot || {};
+        if (f.region && (!c || c.region !== f.region)) return false;
+        if (f.dateFrom && (!v || (v.visitDate || '') < f.dateFrom)) return false;
+        if (f.dateTo && (!v || (v.visitDate || '') > f.dateTo)) return false;
+        if (f.country && bs.country !== f.country) return false;
+        if (f.process && bs.process !== f.process) return false;
+        if (f.category && cf.category !== f.category) return false;
+        if (f.flavor && !(cf.flavorTags || []).includes(f.flavor)) return false;
+        if (f.minStar && Number(cf.overallRating || 0) < Number(f.minStar)) return false;
+        if (kw) {
+          const hay = [
+            cf.name, cf.category, cf.personalSummary, bs.brand, bs.country, bs.region,
+            c ? c.name : '', c ? c.region : ''
+          ].join(' ').toLowerCase();
+          if (!hay.includes(kw)) return false;
+        }
+        return true;
+      });
+      const matchedNotes = f.noteTag ? notes.filter(n => n.tag === f.noteTag) : [];
+
+      main.innerHTML = tabHtml + `
+        <div class="card">
+          <div class="form-group">
+            <label class="form-label">關鍵字（店名／豆名／心得）</label>
+            <input type="text" id="ef-kw" value="${esc(f.keyword)}" placeholder="輸入關鍵字搜尋...">
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">地區</label>
+              <select id="ef-region">
+                <option value="">全部</option>
+                ${regions.map(r => `<option value="${esc(r)}" ${f.region === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">最低星等</label>
+              <select id="ef-star">
+                <option value="">不限</option>
+                ${[5,4,3,2,1].map(n => `<option value="${n}" ${String(f.minStar) === String(n) ? 'selected' : ''}>${n} 星以上</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label class="form-label">日期起</label><input type="date" id="ef-from" value="${esc(f.dateFrom)}"></div>
+            <div class="form-group"><label class="form-label">日期迄</label><input type="date" id="ef-to" value="${esc(f.dateTo)}"></div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">產國</label>
+              <select id="ef-country"><option value="">全部</option>${countries.map(r => `<option value="${esc(r)}" ${f.country === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">處理法</label>
+              <select id="ef-process"><option value="">全部</option>${processes.map(r => `<option value="${esc(r)}" ${f.process === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">咖啡種類</label>
+              <select id="ef-cat"><option value="">全部</option>${categories.map(r => `<option value="${esc(r)}" ${f.category === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">學習標籤</label>
+              <select id="ef-ntag"><option value="">不篩選筆記</option>${NOTE_TAGS.map(t => `<option value="${esc(t)}" ${f.noteTag === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">風味標籤</label>
+            <div class="chips-wrap" id="ef-flavors">
+              ${FLAVOR_PRESETS.map(fl => `<button type="button" class="chip ${f.flavor === fl ? 'active' : ''}" data-ef-flavor="${esc(fl)}">${esc(fl)}</button>`).join('')}
+            </div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-block" id="ef-clear">清除全部篩選</button>
+        </div>
+
+        ${f.noteTag ? `
+          <div class="section-title">符合「${esc(f.noteTag)}」的學習筆記 (${matchedNotes.length})</div>
+          ${matchedNotes.map(n => {
+            const v = visits.find(x => x.id === n.visitId);
+            const c = v ? cafes.find(x => x.id === v.cafeId) : null;
+            return `<div class="card" data-jump-visit="${n.visitId}" style="cursor:pointer;">
+              <div class="card-title"><span class="badge">${esc(n.tag)}</span>${esc(c ? c.name : '未知店家')} ${v ? esc(v.visitDate) : ''}</div>
+              <div class="card-sub">${esc(n.learned || n.technique || n.service || n.business || '點擊查看完整內容')}</div>
+            </div>`;
+          }).join('') || '<div class="card empty-state">沒有符合的學習筆記</div>'}
+        ` : ''}
+
+        <div class="section-title">符合條件的咖啡紀錄 (${matchedCoffees.length})</div>
+        ${matchedCoffees.map(cf => {
+          const c = cafes.find(x => x.id === cf.cafeId);
+          const v = visits.find(x => x.id === cf.visitId);
+          const stars = '★'.repeat(cf.overallRating || 0) + '☆'.repeat(5 - (cf.overallRating || 0));
+          return `<div class="card" data-jump-coffee="${cf.id}" data-jump-visit="${cf.visitId}" data-jump-cafe="${cf.cafeId}" style="cursor:pointer;">
+            <div class="card-title">${esc(cf.name)}</div>
+            <div class="card-sub">${stars} · ${esc(c ? c.name : '未知店家')} ${v ? '· ' + esc(v.visitDate) : ''} ${cf.category ? '· ' + esc(cf.category) : ''}</div>
+            ${(cf.flavorTags || []).length ? `<div class="pill-meta">${cf.flavorTags.map(t => `<span class="badge">${esc(t)}</span>`).join('')}</div>` : ''}
+          </div>`;
+        }).join('') || '<div class="card empty-state">沒有符合條件的咖啡紀錄</div>'}
+      `;
+
+      const bindChange = (id, key) => {
+        const el = document.getElementById(id);
+        if (el) el.onchange = () => { exploreFilter[key] = el.value; renderExplorePlaceholder(main); };
+      };
+      const kwEl = document.getElementById('ef-kw');
+      if (kwEl) kwEl.onchange = () => { exploreFilter.keyword = kwEl.value; renderExplorePlaceholder(main); };
+      bindChange('ef-region', 'region');
+      bindChange('ef-star', 'minStar');
+      bindChange('ef-from', 'dateFrom');
+      bindChange('ef-to', 'dateTo');
+      bindChange('ef-country', 'country');
+      bindChange('ef-process', 'process');
+      bindChange('ef-cat', 'category');
+      bindChange('ef-ntag', 'noteTag');
+
+      main.querySelectorAll('[data-ef-flavor]').forEach(btn => {
+        btn.onclick = () => {
+          const fl = btn.dataset.efFlavor;
+          exploreFilter.flavor = exploreFilter.flavor === fl ? '' : fl;
+          renderExplorePlaceholder(main);
+        };
+      });
+      document.getElementById('ef-clear').onclick = () => {
+        exploreFilter = { keyword:'', region:'', dateFrom:'', dateTo:'', country:'', process:'', category:'', flavor:'', minStar:'', noteTag:'' };
+        renderExplorePlaceholder(main);
+      };
+      main.querySelectorAll('[data-jump-coffee]').forEach(el => {
+        el.onclick = () => navigate('coffeeForm', {
+          mode: 'edit', id: el.dataset.jumpCoffee, visitId: el.dataset.jumpVisit, cafeId: el.dataset.jumpCafe
+        });
+      });
+      main.querySelectorAll('[data-jump-visit]:not([data-jump-coffee])').forEach(el => {
+        el.onclick = () => navigate('visitDetail', { id: el.dataset.jumpVisit });
+      });
+    }
+
+    document.getElementById('exp-tab-search').onclick = () => { exploreSubTab = 'search'; renderExplorePlaceholder(main); };
+    document.getElementById('exp-tab-stats').onclick = () => { exploreSubTab = 'stats'; renderExplorePlaceholder(main); };
+    document.getElementById('exp-tab-wish').onclick = () => { exploreSubTab = 'wish'; renderExplorePlaceholder(main); };
+  }
+
+  /* ================= 想去清單 Sheet 與一鍵轉探訪 ================= */
+  function openWishSheet(wish) {
+    const w = wish ? { ...wish } : { name:'', region:'', mapsUrl:'', source:'朋友推薦', note:'' };
+    openSheet(`
+      <div class="sheet-title">${wish ? '編輯想去店家' : '新增想去店家'}</div>
+      <form id="form-wish">
+        <div class="form-group"><label class="form-label">店名 <span class="req">*</span></label><input type="text" name="name" value="${esc(w.name)}" required></div>
+        <div class="form-row">
+          <div class="form-group"><label class="form-label">地區</label><input type="text" name="region" value="${esc(w.region)}" placeholder="例如：中壢區"></div>
+          <div class="form-group"><label class="form-label">來源</label>
+            <select name="source">${WISH_SOURCES.map(s => `<option value="${s}" ${w.source===s?'selected':''}>${s}</option>`).join('')}</select>
+          </div>
+        </div>
+        <div class="form-group"><label class="form-label">Google Maps 連結</label><input type="url" name="mapsUrl" value="${esc(w.mapsUrl)}" placeholder="https://maps.google.com/..."></div>
+        <div class="form-group"><label class="form-label">備註</label><textarea name="note">${esc(w.note)}</textarea></div>
+        <button type="submit" class="btn btn-primary btn-block">儲存</button>
+        ${wish ? `<button type="button" class="btn btn-danger btn-block" id="btn-del-wish" style="margin-top:8px;">刪除（移至垃圾桶）</button>` : ''}
+      </form>
+    `);
+    document.getElementById('form-wish').onsubmit = async e => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const rec = {
+        ...w,
+        id: wish ? wish.id : uid(),
+        createdAt: wish ? wish.createdAt : nowIso(),
+        updatedAt: nowIso(),
+        deletedAt: null
+      };
+      fd.forEach((v,k) => rec[k] = String(v).trim());
+      await dbPut('wishlist', rec);
+      closeSheet(); showToast('已儲存想去清單', 'success');
+      exploreSubTab = 'wish';
+      navigate('explore');
+    };
+    const delBtn = document.getElementById('btn-del-wish');
+    if (delBtn) delBtn.onclick = async () => {
+      wish.deletedAt = nowIso(); wish.updatedAt = nowIso();
+      await dbPut('wishlist', wish);
+      closeSheet(); showToast('已移至垃圾桶', 'success');
+      exploreSubTab = 'wish';
+      navigate('explore');
+    };
+  }
+
+  async function convertWishToVisit(wish) {
+    if (!wish) return;
+    const ts = nowIso();
+    const cafeId = uid();
+    const cafeRec = {
+      id: cafeId, name: wish.name, region: wish.region || '', address: '',
+      mapsUrl: wish.mapsUrl || '', impression: wish.note || '',
+      envPhotoIds: [], exteriorPhotoId: null, isFavorite: false,
+      lat: null, lng: null, createdAt: ts, updatedAt: ts, deletedAt: null
+    };
+    const visitId = uid();
+    const visitRec = {
+      id: visitId, cafeId, visitDate: todayStr(), waitingTime: '',
+      recommend: 'yes', revisit: 'yes',
+      spending: { coffee: 0, food: 0, other: 0, total: 0 },
+      ratings: { service: 4, env: 4, cp: 4 },
+      observation: {}, createdAt: ts, updatedAt: ts, deletedAt: null
+    };
+    wish.deletedAt = ts; wish.updatedAt = ts;
+    wish.convertedCafeId = cafeId;
+    await dbPut('cafes', cafeRec);
+    await dbPut('visits', visitRec);
+    await dbPut('wishlist', wish);
+    showToast(`已建立「${wish.name}」與今日探訪`, 'success');
+    navigate('visitDetail', { id: visitId });
+  }
+
+  /* ================= 設定、豆庫、垃圾桶、備份還原 ================= */
+  async function renderSettings(main) {
+    setHeader('設定與資料');
+    const lastBackupAt = await getMeta('lastBackupAt', null);
+    let persistText = '不支援';
+    if (navigator.storage && navigator.storage.persisted) {
+      persistText = (await navigator.storage.persisted()) ? '已啟用持久化保護 ✓' : '尚未鎖定（瀏覽器管理）';
+    }
+    const trashCount = cache.cafes.filter(x => x.deletedAt).length +
+                       cache.visits.filter(x => x.deletedAt).length +
+                       cache.coffees.filter(x => x.deletedAt).length +
+                       cache.notes.filter(x => x.deletedAt).length +
+                       cache.wishlist.filter(x => x.deletedAt).length;
+
+    main.innerHTML = `
+      <div class="card">
+        <div class="card-title">備份與還原</div>
+        <div class="card-sub" style="margin-bottom:12px;">上次備份：${fmtDate(lastBackupAt)}</div>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="btn-export">匯出 JSON 備份</button>
+          <button class="btn btn-secondary" id="btn-import">匯入合併還原</button>
+        </div>
+        <input type="file" accept=".json,application/json" id="inp-import-json" class="hidden">
+      </div>
+      <div class="card" id="card-beans" style="cursor:pointer;">
+        <div class="card-title">獨立咖啡豆庫（${active(cache.beans).length} 款）</div>
+        <div class="card-sub">管理常喝豆款，記咖啡時可一鍵帶入</div>
+      </div>
+      <div class="card" id="card-trash" style="cursor:pointer;">
+        <div class="card-title">垃圾桶（${trashCount} 筆）</div>
+        <div class="card-sub">保留 30 天內的刪除項目，支援還原或永久刪除</div>
+      </div>
+      <div class="card">
+        <div class="card-title">儲存狀態</div>
+        <div class="card-sub">IndexedDB 持久化：${persistText}<br>資料結構版本：v${SCHEMA_VERSION}</div>
+      </div>
+    `;
+    document.getElementById('btn-export').onclick = () => openExportSheet();
+    document.getElementById('btn-import').onclick = () => document.getElementById('inp-import-json').click();
+    document.getElementById('inp-import-json').onchange = handleImportFile;
+    document.getElementById('card-beans').onclick = () => navigate('beans');
+    document.getElementById('card-trash').onclick = () => navigate('trash');
+  }
+
+  function openExportSheet() {
+    openSheet(`
+      <div class="sheet-title">匯出 JSON 備份</div>
+      <p class="sheet-msg">目前共有：店家 ${active(cache.cafes).length}、探訪 ${active(cache.visits).length}、咖啡 ${active(cache.coffees).length}、筆記 ${active(cache.notes).length}、想去清單 ${active(cache.wishlist).length}、豆子 ${active(cache.beans).length}。</p>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <button class="btn btn-primary btn-block" id="exp-with">匯出（含照片・檔案較大）</button>
+        <button class="btn btn-secondary btn-block" id="exp-no">匯出（不含照片・輕量快速）</button>
+      </div>
+    `);
+    document.getElementById('exp-with').onclick = () => { closeSheet(); doExportJson(true); };
+    document.getElementById('exp-no').onclick = () => { closeSheet(); doExportJson(false); };
+  }
+
+  async function doExportJson(includePhotos) {
+    try {
+      const [cafes, visits, coffees, beans, notes, wishlist] = await Promise.all([
+        dbGetAll('cafes'), dbGetAll('visits'), dbGetAll('coffees'),
+        dbGetAll('beans'), dbGetAll('notes'), dbGetAll('wishlist')
+      ]);
+      let photosExport = [];
+      if (includePhotos) {
+        const rawPhotos = await dbGetAll('photos');
+        for (const p of rawPhotos) {
+          const base64 = p.blob ? await blobToBase64(p.blob) : null;
+          photosExport.push({ ...p, blob: undefined, dataUrl: base64 });
+        }
+      }
+      const payload = {
+        schemaVersion: SCHEMA_VERSION,
+        exportedAt: nowIso(),
+        includePhotos,
+        counts: {
+          cafes: cafes.length, visits: visits.length, coffees: coffees.length,
+          beans: beans.length, notes: notes.length, wishlist: wishlist.length, photos: photosExport.length
+        },
+        data: { cafes, visits, coffees, beans, notes, wishlist, photos: photosExport }
+      };
+      const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `coffee_explorer_backup_${todayStr()}${includePhotos?'_full':''}.json`;
+      a.click();
+      await setMeta('lastBackupAt', nowIso());
+      showToast('備份檔已產生下載', 'success');
+      if (route.name === 'home' || route.name === 'settings') navigate(route.name);
+    } catch (err) {
+      showToast('匯出失敗：' + err.message, 'error');
+    }
+  }
+
+  async function handleImportFile(e) {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const json = JSON.parse(text);
+      if (!json || !json.data) throw new Error('備份格式不正確');
+
+      const stores = ['cafes','visits','coffees','beans','notes','wishlist','photos'];
+      let addCount = 0, updCount = 0, skipCount = 0;
+      const plan = [];
+
+      for (const s of stores) {
+        const incoming = Array.isArray(json.data[s]) ? json.data[s] : [];
+        const existingArr = await dbGetAll(s);
+        const map = new Map(existingArr.map(x => [x.id, x]));
+        for (const item of incoming) {
+          if (!item || !item.id) continue;
+          const old = map.get(item.id);
+          if (!old) { addCount++; plan.push([s, item]); }
+          else if ((item.updatedAt || '') > (old.updatedAt || '')) { updCount++; plan.push([s, item]); }
+          else { skipCount++; }
+        }
+      }
+
+      openSheet(`
+        <div class="sheet-title">匯入預覽（合併模式）</div>
+        <p class="sheet-msg">
+          備份日期：${fmtDate(json.exportedAt)}<br>
+          預計 <strong>新增 ${addCount} 筆</strong>、<strong>更新 ${updCount} 筆</strong>、<strong>略過 ${skipCount} 筆</strong>（較舊或相同）。
+        </p>
+        <div class="btn-row">
+          <button class="btn btn-secondary" onclick="document.getElementById('sheet-root').innerHTML=''">取消</button>
+          <button class="btn btn-primary" id="btn-do-import">確認合併寫入</button>
+        </div>
+      `);
+      document.getElementById('btn-do-import').onclick = async () => {
+        try {
+          for (const [s, item] of plan) {
+            if (s === 'photos' && item.dataUrl) {
+              const rec = { ...item, blob: base64ToBlob(item.dataUrl) };
+              delete rec.dataUrl;
+              await dbPut('photos', rec);
+            } else {
+              await dbPut(s, item);
+            }
+          }
+          closeSheet(); showToast(`匯入完成（+${addCount} / 更新 ${updCount}）`, 'success');
+          navigate('home');
+        } catch (err) { showToast('寫入失敗：' + err.message, 'error'); }
+      };
+    } catch (err) {
+      showToast('讀取備份失敗：' + err.message, 'error');
+    }
+  }
+
+  /* ================= 豆庫管理 ================= */
+  async function renderBeans(main) {
+    setHeader('', {
+      back: () => navigate('settings'),
+      rightHtml: `<button class="header-action" id="btn-add-bean">＋ 新增豆子</button>`
+    });
+    document.getElementById('btn-add-bean').onclick = () => openBeanSheet(null);
+    const beans = active(cache.beans);
+    main.innerHTML = beans.map(b => `<div class="card" data-edit-bean="${b.id}" style="cursor:pointer;">
+      <div class="card-title">${esc(b.brand ? b.brand + ' ' : '')}${esc(b.name || b.country)}</div>
+      <div class="card-sub">${esc(b.country||'')} ${esc(b.region||'')} · ${esc(b.process||'')} · ${esc(b.roastLevel||'')}</div>
+    </div>`).join('') || `<div class="card empty-state">尚未建立咖啡豆庫資料</div>`;
+    main.querySelectorAll('[data-edit-bean]').forEach(el => el.onclick = () => openBeanSheet(beans.find(x => x.id === el.dataset.editBean)));
+  }
+
+  function openBeanSheet(bean) {
+    const b = bean || { brand:'', name:'', country:'', region:'', farm:'', variety:'', process:'', roastLevel:'', roastDate:'' };
+    openSheet(`
+      <div class="sheet-title">${bean ? '編輯咖啡豆' : '新增咖啡豆'}</div>
+      <form id="form-bean">
+        <div class="form-row">
+          <div class="form-group"><label class="form-label">烘豆品牌</label><input type="text" name="brand" value="${esc(b.brand)}"></div>
+          <div class="form-group"><label class="form-label">豆名</label><input type="text" name="name" value="${esc(b.name)}" required></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label class="form-label">產國</label><input type="text" name="country" value="${esc(b.country)}"></div>
+          <div class="form-group"><label class="form-label">處理法</label>
+            <select name="process"><option value="">未填</option>${PROCESS_PRESETS.map(p => `<option value="${p}" ${b.process===p?'selected':''}>${p}</option>`).join('')}</select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label class="form-label">烘焙度</label>
+            <select name="roastLevel"><option value="">未填</option>${ROAST_PRESETS.map(r => `<option value="${r}" ${b.roastLevel===r?'selected':''}>${r}</option>`).join('')}</select>
+          </div>
+          <div class="form-group"><label class="form-label">烘焙日期</label><input type="date" name="roastDate" value="${esc(b.roastDate)}"></div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">儲存</button>
+      </form>
+    `);
+    document.getElementById('form-bean').onsubmit = async e => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const rec = { ...b, id: bean ? bean.id : uid(), createdAt: bean ? bean.createdAt : nowIso(), updatedAt: nowIso(), deletedAt: null };
+      fd.forEach((v,k) => rec[k] = String(v).trim());
+      await dbPut('beans', rec);
+      closeSheet(); showToast('已儲存豆子', 'success');
+      navigate('beans');
+    };
+  }
+
+  /* ================= 垃圾桶 ================= */
+  async function renderTrash(main) {
+    setHeader('', { back: () => navigate('settings') });
+    const items = [
+      ...cache.cafes.filter(x => x.deletedAt).map(x => ({ store:'cafes', label:'店家', title:x.name, item:x })),
+      ...cache.visits.filter(x => x.deletedAt).map(x => ({ store:'visits', label:'探訪', title:x.visitDate, item:x })),
+      ...cache.coffees.filter(x => x.deletedAt).map(x => ({ store:'coffees', label:'咖啡', title:x.name, item:x })),
+      ...cache.notes.filter(x => x.deletedAt).map(x => ({ store:'notes', label:'筆記', title:x.tag || '學習筆記', item:x })),
+      ...cache.wishlist.filter(x => x.deletedAt).map(x => ({ store:'wishlist', label:'想去清單', title:x.name, item:x }))
+    ].sort((a,b) => b.item.deletedAt.localeCompare(a.item.deletedAt));
+
+    main.innerHTML = items.map(it => {
+      const left = Math.max(0, TRASH_DAYS - daysBetween(it.item.deletedAt, nowIso()));
+      return `<div class="card">
+        <div class="card-title"><span class="badge">${it.label}</span>${esc(it.title)}</div>
+        <div class="card-sub" style="margin-bottom:8px;">剩餘 ${left} 天後清除</div>
+        <div class="btn-row" style="margin-bottom:0;">
+          <button class="btn btn-primary btn-sm" data-restore="${it.store}:${it.item.id}">還原</button>
+          <button class="btn btn-danger btn-sm" data-purge="${it.store}:${it.item.id}">永久刪除</button>
+        </div>
+      </div>`;
+    }).join('') || `<div class="card empty-state">垃圾桶是空的</div>`;
+
+    main.querySelectorAll('[data-restore]').forEach(b => b.onclick = async () => {
+      const [s, id] = b.dataset.restore.split(':');
+      const rec = await dbGet(s, id);
+      if (rec) { rec.deletedAt = null; rec.updatedAt = nowIso(); await dbPut(s, rec); }
+      showToast('已還原項目', 'success');
+      await refreshCache();
+      renderTrash(main);
+    });
+    main.querySelectorAll('[data-purge]').forEach(b => b.onclick = async () => {
+      const [s, id] = b.dataset.purge.split(':');
+      await dbDel(s, id);
+      showToast('已永久刪除', 'success');
+      await refreshCache();
+      renderTrash(main);
+    });
+  }
+
+  /* ================= 啟動程序 ================= */
+  document.querySelectorAll('.nav-item').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const t = btn.dataset.tab;
+      if (t === 'quick') openQuickMenu();
+      else navigate(t);
+    });
+  });
+
+  (async () => {
+    try {
+      await openDB();
+      if (navigator.storage && navigator.storage.persist) {
+        navigator.storage.persist().catch(() => {});
+      }
+      await navigate('home');
+    } catch (err) {
+      document.getElementById('app-main').innerHTML = `<div class="card empty-state" style="color:var(--danger);">資料庫初始化失敗：${esc(err.message)}</div>`;
+    }
+  })();
+})();
+</script>
+</body>
+</html>
