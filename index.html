@@ -374,7 +374,7 @@
   'use strict';
 
   /* ================= 常數與設定 ================= */
-  const APP_VERSION = '6.0.0-6A'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
+  const APP_VERSION = '6.0.1-6A'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
   const DB_NAME = 'CoffeeExplorerDB';
   const DB_VERSION = 1;
   const SCHEMA_VERSION = 1;
@@ -2011,6 +2011,19 @@
   }
 
   /* ================= 9. 設定、備份還原（含分享 & 快照）、豆庫、垃圾桶 ================= */
+  function getFileShareSupportInfo() {
+    try {
+      if (typeof File !== 'function') return { supported: false, label: '不支援（環境不支援 File 物件）' };
+      if (!navigator.share) return { supported: false, label: '不支援（缺少 navigator.share）' };
+      if (!navigator.canShare) return { supported: false, label: '不支援（缺少 navigator.canShare）' };
+      const testFile = new File(['{}'], 'test.json', { type: 'text/plain' });
+      const ok = !!navigator.canShare({ files: [testFile] });
+      return { supported: ok, label: ok ? '支援 ✓（可直接呼叫系統分享選單）' : '不支援（將退回直接下載）' };
+    } catch (e) {
+      return { supported: false, label: '不支援（檢測失敗：' + e.message + '）' };
+    }
+  }
+
   async function renderSettings(main) {
     setHeader('設定與資料');
     const lastBackupAt = await getMeta('lastBackupAt', null);
@@ -2020,6 +2033,7 @@
     if (navigator.storage && navigator.storage.persisted) {
       persistText = (await navigator.storage.persisted()) ? '已啟用持久化保護 ✓' : '尚未鎖定（瀏覽器管理）';
     }
+    const shareInfo = getFileShareSupportInfo();
     const trashCount = cache.cafes.filter(x => x.deletedAt).length +
                        cache.visits.filter(x => x.deletedAt).length +
                        cache.coffees.filter(x => x.deletedAt).length +
@@ -2069,6 +2083,7 @@
           App 版本：<strong>v${esc(APP_VERSION)}</strong><br>
           目前網址類型：<strong>${esc(location.protocol === 'file:' ? 'file://（本機檔案）' : location.protocol.replace(':', ''))}</strong><br>
           IndexedDB 持久化：${persistText}<br>
+          檔案分享支援：<strong>${esc(shareInfo.label)}</strong><br>
           資料結構版本：v${SCHEMA_VERSION}（向下相容舊備份）
         </div>
         <div class="banner banner-warn" style="margin-top:10px;margin-bottom:0;">
@@ -2145,21 +2160,25 @@
         data: { cafes, visits, coffees, beans, notes, wishlist, photos: photosExport }
       };
       const fileName = 'coffee_explorer_backup_' + todayStr() + (includePhotos ? '_full' : '') + '.json';
-      const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
-      const file = (typeof File === 'function') ? new File([blob], fileName, { type: 'application/json' }) : null;
+      const jsonText = JSON.stringify(payload);
+      // 1. MIME type 改為 text/plain（檔名仍是 .json）以提升 Android Chrome 分享相容性
+      const blob = new Blob([jsonText], { type: 'text/plain' });
+      const file = (typeof File === 'function') ? new File([blob], fileName, { type: 'text/plain' }) : null;
+      // 2. 先用 navigator.canShare 檢查是否支援檔案分享
       const canShareFile = !!(file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] }));
 
       await setMeta('lastBackupAt', nowIso());
 
-      const triggerDownload = () => {
+      const triggerDownload = (customMsg) => {
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
         a.download = fileName;
         a.click();
-        showToast('備份檔已開始下載', 'success');
+        showToast(customMsg || '備份檔已開始下載', 'success');
       };
 
       if (canShareFile) {
+        // 3. 在視窗出現時就已建好 File，點擊按鈕時於同一個事件內同步呼叫 navigator.share
         openSheet(`
           <div class="sheet-title">備份已準備完成</div>
           <p class="sheet-msg">檔名：<strong>${esc(fileName)}</strong><br>可一鍵分享到 Google 雲端硬碟或通訊軟體，或直接下載到手機。</p>
@@ -2168,21 +2187,32 @@
             <button class="btn btn-secondary btn-block" id="btn-dl-backup">⬇ 下載備份檔</button>
           </div>
         `);
-        document.getElementById('btn-share-backup').onclick = async () => {
+        document.getElementById('btn-share-backup').onclick = () => {
           try {
-            await navigator.share({ title: 'Coffee Explorer 備份', text: 'Coffee Explorer JSON 備份檔', files: [file] });
-            closeSheet();
-            showToast('已完成分享', 'success');
-          } catch (e) {
-            if (e && e.name !== 'AbortError') {
-              triggerDownload();
+            navigator.share({
+              title: 'Coffee Explorer 備份',
+              text: 'Coffee Explorer 備份檔',
+              files: [file]
+            }).then(() => {
               closeSheet();
-            }
+              showToast('已完成分享', 'success');
+            }).catch(err => {
+              // 4. 主動取消不當成錯誤，也不觸發下載
+              if (err && err.name === 'AbortError') return;
+              const errMsg = err && err.message ? err.message : String(err);
+              triggerDownload('分享失敗（' + errMsg + '），已改為下載');
+              closeSheet();
+            });
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            const errMsg = err && err.message ? err.message : String(err);
+            triggerDownload('分享失敗（' + errMsg + '），已改為下載');
+            closeSheet();
           }
         };
         document.getElementById('btn-dl-backup').onclick = () => { triggerDownload(); closeSheet(); };
       } else {
-        triggerDownload();
+        triggerDownload('此瀏覽器不支援檔案分享，已改為直接下載');
       }
       if (route.name === 'home' || route.name === 'settings') navigate(route.name);
     } catch (err) { showToast('匯出失敗：' + err.message, 'error'); }
