@@ -248,6 +248,7 @@
     background: #2C221E; color: #FFF; padding: 11px 16px;
     border-radius: 12px; font-size: 14px; text-align: center;
     box-shadow: 0 4px 14px rgba(0,0,0,0.2);
+    word-break: break-word;
   }
   .toast.error { background: var(--danger); }
   .toast.success { background: var(--success); }
@@ -374,7 +375,7 @@
   'use strict';
 
   /* ================= 常數與設定 ================= */
-  const APP_VERSION = '6.0.1-6A'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
+  const APP_VERSION = '6.0.2-6B'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
   const DB_NAME = 'CoffeeExplorerDB';
   const DB_VERSION = 1;
   const SCHEMA_VERSION = 1;
@@ -425,17 +426,23 @@
     return d.getFullYear() + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + String(d.getDate()).padStart(2, '0') +
       ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   };
+  const fmtBytes = bytes => {
+    const b = Number(bytes) || 0;
+    if (b < 1024) return b + ' B';
+    if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+    return (b / (1024 * 1024)).toFixed(2) + ' MB';
+  };
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
   const daysBetween = (isoA, isoB) => Math.max(0, Math.floor((new Date(isoB) - new Date(isoA)) / 86400000));
   const active = arr => arr.filter(x => !x.deletedAt);
 
-  function showToast(msg, type) {
+  function showToast(msg, type, durationMs) {
     const box = document.getElementById('toast-container');
     const el = document.createElement('div');
     el.className = 'toast' + (type === 'error' ? ' error' : type === 'success' ? ' success' : '');
     el.textContent = msg;
     box.appendChild(el);
-    setTimeout(() => el.remove(), 2800);
+    setTimeout(() => el.remove(), typeof durationMs === 'number' ? durationMs : 2800);
   }
 
   function openSheet(html) {
@@ -2136,6 +2143,51 @@
     document.getElementById('exp-no').onclick = () => { closeSheet(); doExportJson(false); };
   }
 
+  // 兩段式備份分享全域狀態：第一步先建立 File 與完成 canShare 檢查，第二步 onclick 第一行直接呼叫 navigator.share
+  let pendingBackupFile = null;
+  let pendingBackupBlob = null;
+  let pendingBackupFileName = '';
+  let pendingBackupTitle = 'Coffee Explorer 備份';
+  let pendingBackupCanShare = false;
+
+  let pendingNoPhotoFile = null;
+  let pendingNoPhotoBlob = null;
+  let pendingNoPhotoFileName = '';
+  let pendingNoPhotoCanShare = false;
+
+  function triggerBackupDownload(dlBlob, dlName, customMsg) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(dlBlob);
+    a.download = dlName;
+    a.click();
+    showToast(customMsg || '備份檔已開始下載', 'success');
+  }
+
+  function formatShareErr(err) {
+    const name = err && err.name ? err.name : 'Error';
+    const msg = err && err.message ? err.message : String(err);
+    return name + ': ' + msg;
+  }
+
+  function pickBestShareFile(jsonText, baseName) {
+    const jsonName = baseName + '.json';
+    const txtName = baseName + '.txt';
+    if (typeof File !== 'function') return { file: null, canShare: false };
+    const candidates = [
+      new File([jsonText], jsonName, { type: 'text/plain' }),
+      new File([jsonText], jsonName, { type: 'application/json' }),
+      new File([jsonText], txtName, { type: 'text/plain' })
+    ];
+    if (navigator.canShare) {
+      for (const f of candidates) {
+        try {
+          if (navigator.canShare({ files: [f] })) return { file: f, canShare: true };
+        } catch (e) {}
+      }
+    }
+    return { file: candidates[0], canShare: false };
+  }
+
   async function doExportJson(includePhotos) {
     try {
       const [cafes, visits, coffees, beans, notes, wishlist] = await Promise.all([
@@ -2151,71 +2203,119 @@
           photosExport.push(Object.assign({}, p, { blob: undefined, thumbBlob: undefined, dataUrl: base64, thumbDataUrl: thumbBase64 }));
         }
       }
+
+      const exportedAt = nowIso();
+      const baseCounts = { cafes: cafes.length, visits: visits.length, coffees: coffees.length, beans: beans.length, notes: notes.length, wishlist: wishlist.length };
       const payload = {
         appVersion: APP_VERSION,
         schemaVersion: SCHEMA_VERSION,
-        exportedAt: nowIso(),
+        exportedAt,
         includePhotos,
-        counts: { cafes: cafes.length, visits: visits.length, coffees: coffees.length, beans: beans.length, notes: notes.length, wishlist: wishlist.length, photos: photosExport.length },
+        counts: Object.assign({}, baseCounts, { photos: photosExport.length }),
         data: { cafes, visits, coffees, beans, notes, wishlist, photos: photosExport }
       };
-      const fileName = 'coffee_explorer_backup_' + todayStr() + (includePhotos ? '_full' : '') + '.json';
+
+      const baseName = 'coffee_explorer_backup_' + todayStr() + (includePhotos ? '_full' : '');
+      const fileName = baseName + '.json';
       const jsonText = JSON.stringify(payload);
-      // 1. MIME type 改為 text/plain（檔名仍是 .json）以提升 Android Chrome 分享相容性
       const blob = new Blob([jsonText], { type: 'text/plain' });
-      const file = (typeof File === 'function') ? new File([blob], fileName, { type: 'text/plain' }) : null;
-      // 2. 先用 navigator.canShare 檢查是否支援檔案分享
-      const canShareFile = !!(file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] }));
 
-      await setMeta('lastBackupAt', nowIso());
+      // 第一步：預先建立 File 物件並完成 canShare 檢查，存入全域變數
+      const pickedMain = pickBestShareFile(jsonText, baseName);
+      pendingBackupFile = pickedMain.file;
+      pendingBackupBlob = blob;
+      pendingBackupFileName = fileName;
+      pendingBackupTitle = 'Coffee Explorer 備份';
+      pendingBackupCanShare = !!(navigator.share && pickedMain.file && (pickedMain.canShare || !navigator.canShare));
 
-      const triggerDownload = (customMsg) => {
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = fileName;
-        a.click();
-        showToast(customMsg || '備份檔已開始下載', 'success');
-      };
+      pendingNoPhotoFile = null;
+      pendingNoPhotoBlob = null;
+      pendingNoPhotoFileName = '';
+      pendingNoPhotoCanShare = false;
 
-      if (canShareFile) {
-        // 3. 在視窗出現時就已建好 File，點擊按鈕時於同一個事件內同步呼叫 navigator.share
+      if (includePhotos) {
+        const noPhotoPayload = {
+          appVersion: APP_VERSION,
+          schemaVersion: SCHEMA_VERSION,
+          exportedAt,
+          includePhotos: false,
+          counts: Object.assign({}, baseCounts, { photos: 0 }),
+          data: { cafes, visits, coffees, beans, notes, wishlist, photos: [] }
+        };
+        const noPhotoBaseName = 'coffee_explorer_backup_' + todayStr();
+        const noPhotoFileName = noPhotoBaseName + '.json';
+        const noPhotoJsonText = JSON.stringify(noPhotoPayload);
+        const noPhotoBlob = new Blob([noPhotoJsonText], { type: 'text/plain' });
+        const pickedNoPhoto = pickBestShareFile(noPhotoJsonText, noPhotoBaseName);
+        pendingNoPhotoFile = pickedNoPhoto.file;
+        pendingNoPhotoBlob = noPhotoBlob;
+        pendingNoPhotoFileName = noPhotoFileName;
+        pendingNoPhotoCanShare = !!(navigator.share && pickedNoPhoto.file && (pickedNoPhoto.canShare || !navigator.canShare));
+      }
+
+      await setMeta('lastBackupAt', exportedAt);
+
+      if (navigator.share && pendingBackupFile) {
+        const sizeText = fmtBytes(blob.size);
+        const noPhotoSizeText = pendingNoPhotoBlob ? fmtBytes(pendingNoPhotoBlob.size) : '';
+        const canShareNote = pendingBackupCanShare
+          ? '裝置支援直接分享檔案。'
+          : '裝置可能不支援分享此檔案格式，仍可嘗試點擊分享或改用下載。';
         openSheet(`
           <div class="sheet-title">備份已準備完成</div>
-          <p class="sheet-msg">檔名：<strong>${esc(fileName)}</strong><br>可一鍵分享到 Google 雲端硬碟或通訊軟體，或直接下載到手機。</p>
+          <p class="sheet-msg">
+            檔名：<strong>${esc(fileName)}</strong><br>
+            檔案大小：<strong>${esc(sizeText)}</strong>${includePhotos ? '（含照片）' : '（不含照片）'}
+            ${includePhotos ? '<br>不含照片大小：<strong>' + esc(noPhotoSizeText) + '</strong>' : ''}
+            <br>${canShareNote}
+          </p>
           <div style="display:flex;flex-direction:column;gap:10px;">
             <button class="btn btn-primary btn-block" id="btn-share-backup">📤 分享備份</button>
+            ${includePhotos ? '<button class="btn btn-secondary btn-block" id="btn-share-no-photo">📤 分享不含照片的備份</button>' : ''}
             <button class="btn btn-secondary btn-block" id="btn-dl-backup">⬇ 下載備份檔</button>
           </div>
         `);
-        document.getElementById('btn-share-backup').onclick = () => {
-          try {
-            navigator.share({
-              title: 'Coffee Explorer 備份',
-              text: 'Coffee Explorer 備份檔',
-              files: [file]
-            }).then(() => {
+
+        // 第二步：原生 onclick 第一行直接呼叫 navigator.share，前面無任何 await / setTimeout / fetch / IndexedDB / canShare
+        document.getElementById('btn-share-backup').onclick = function () {
+          navigator.share({ files: [pendingBackupFile], title: pendingBackupTitle })
+            .then(function () {
               closeSheet();
               showToast('已完成分享', 'success');
-            }).catch(err => {
-              // 4. 主動取消不當成錯誤，也不觸發下載
-              if (err && err.name === 'AbortError') return;
-              const errMsg = err && err.message ? err.message : String(err);
-              triggerDownload('分享失敗（' + errMsg + '），已改為下載');
+            })
+            .catch(function (err) {
+              if (err && err.name === 'AbortError') return; // 使用者主動取消，不退回下載
+              const errText = formatShareErr(err);
+              triggerBackupDownload(pendingBackupBlob, pendingBackupFileName, '分享失敗（' + errText + '），已改為下載');
               closeSheet();
             });
-          } catch (err) {
-            if (err && err.name === 'AbortError') return;
-            const errMsg = err && err.message ? err.message : String(err);
-            triggerDownload('分享失敗（' + errMsg + '），已改為下載');
-            closeSheet();
-          }
         };
-        document.getElementById('btn-dl-backup').onclick = () => { triggerDownload(); closeSheet(); };
+
+        if (includePhotos) {
+          document.getElementById('btn-share-no-photo').onclick = function () {
+            navigator.share({ files: [pendingNoPhotoFile], title: pendingBackupTitle })
+              .then(function () {
+                closeSheet();
+                showToast('已完成分享（不含照片）', 'success');
+              })
+              .catch(function (err) {
+                if (err && err.name === 'AbortError') return; // 使用者主動取消，不退回下載
+                const errText = formatShareErr(err);
+                triggerBackupDownload(pendingNoPhotoBlob, pendingNoPhotoFileName, '分享失敗（' + errText + '），已改為下載');
+                closeSheet();
+              });
+          };
+        }
+
+        document.getElementById('btn-dl-backup').onclick = function () {
+          triggerBackupDownload(pendingBackupBlob, pendingBackupFileName);
+          closeSheet();
+        };
       } else {
-        triggerDownload('此瀏覽器不支援檔案分享，已改為直接下載');
+        triggerBackupDownload(blob, fileName, '此瀏覽器不支援 navigator.share，已改為直接下載');
       }
       if (route.name === 'home' || route.name === 'settings') navigate(route.name);
-    } catch (err) { showToast('匯出失敗：' + err.message, 'error'); }
+    } catch (err) { showToast('匯出失敗：' + err.message, 'error', 6500); }
   }
 
   async function handleImportFile(e) {
