@@ -375,7 +375,7 @@
   'use strict';
 
   /* ================= 常數與設定 ================= */
-  const APP_VERSION = '6.1.1'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
+  const APP_VERSION = '6.2.0'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
   const DB_NAME = 'CoffeeExplorerDB';
   const DB_VERSION = 1;
   const SCHEMA_VERSION = 1;
@@ -862,6 +862,14 @@
           <div class="acc-body card-sub" style="line-height:1.8;">${detailRows}</div>
         </details>
       </div>
+      <div class="card">
+        <div class="card-title">AI 分析裝潢</div>
+        <div class="card-sub">點選一張照片，分享給 Gemini，再把回覆貼回下面。</div>
+        <div class="photo-preview-grid" id="ai-photos"></div>
+        <button class="btn btn-secondary btn-block" id="btn-ai-share" style="margin:10px 0;">分享照片給 AI</button>
+        <div class="form-group"><textarea id="ai-result" style="min-height:120px;" placeholder="把 AI 的分析貼在這裡">${esc(c.decorAnalysis || '')}</textarea></div>
+        <button class="btn btn-primary btn-block" id="btn-ai-save">儲存分析</button>
+      </div>
       <div class="section-title">
         <span>探訪紀錄 (${visits.length})</span>
         <button class="btn btn-primary btn-sm" id="btn-add-visit">＋ 新增探訪</button>
@@ -869,9 +877,48 @@
       ${visitsHtml}
       <button class="btn btn-danger btn-block" id="btn-del-cafe" style="margin-top:16px;">刪除店家（移至垃圾桶）</button>
     `;
+    setupDecorAi(c);
     document.getElementById('btn-add-visit').onclick = () => navigate('visitForm', { mode: 'new', cafeId });
     main.querySelectorAll('[data-open-visit]').forEach(el => el.onclick = () => navigate('visitDetail', { id: el.dataset.openVisit }));
     document.getElementById('btn-del-cafe').onclick = () => confirmSoftDeleteCafe(c);
+  }
+
+  const DECOR_PROMPT = '請用繁體中文分析這張咖啡館照片的裝潢，分項簡短說明：1.整體風格 2.主色與材質 3.燈光與座位配置 4.最有特色的地方 5.缺點或要留意之處 6.小店面可以怎麼學，依容易、中等、較花錢分類。只根據照片看得到的內容。';
+
+  async function setupDecorAi(c) {
+    const box = document.getElementById('ai-photos');
+    const btn = document.getElementById('btn-ai-share');
+    document.getElementById('btn-ai-save').onclick = async () => {
+      c.decorAnalysis = document.getElementById('ai-result').value.trim();
+      c.updatedAt = nowIso();
+      try { await dbPut('cafes', c); showToast('已儲存分析', 'success'); }
+      catch (err) { showToast('儲存失敗：' + err.message, 'error'); }
+    };
+    let file = null;
+    btn.onclick = () => {
+      if (!file) return showToast('請先按「編輯」加入環境照或外觀照', 'error');
+      // 分享必須緊接著點擊呼叫，所以複製指令不等待
+      if (navigator.clipboard) navigator.clipboard.writeText(DECOR_PROMPT).catch(() => {});
+      const payload = { files: [file], text: DECOR_PROMPT };
+      if (!navigator.canShare || !navigator.canShare(payload)) return showToast('此瀏覽器無法分享照片，指令已嘗試複製，請手動把照片傳給 AI', 'error', 5000);
+      showToast('若指令沒帶過去，請在 AI 對話框貼上', 'success', 4000);
+      navigator.share(payload).catch(err => { if (err.name !== 'AbortError') showToast('分享失敗：' + err.message, 'error'); });
+    };
+    for (const pid of (c.envPhotoIds || []).concat(c.exteriorPhotoId || [])) {
+      const rec = await dbGet('photos', pid);
+      const blob = rec && (rec.blob || rec.thumbBlob);
+      if (!blob) continue;
+      const img = document.createElement('img');
+      img.className = 'photo-thumb';
+      img.src = await getPhotoUrl(pid);
+      const choose = () => {
+        file = new File([blob], 'decor.jpg', { type: blob.type || 'image/jpeg' });
+        box.querySelectorAll('img').forEach(x => x.style.outline = x === img ? '3px solid var(--primary)' : 'none');
+      };
+      img.onclick = choose;
+      box.appendChild(img);
+      if (!file) choose();
+    }
   }
 
   async function renderCafeForm(main, params) {
