@@ -375,7 +375,7 @@
   'use strict';
 
   /* ================= 常數與設定 ================= */
-  const APP_VERSION = '6.0.3-6B'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
+  const APP_VERSION = '6.1.1'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
   const DB_NAME = 'CoffeeExplorerDB';
   const DB_VERSION = 1;
   const SCHEMA_VERSION = 1;
@@ -740,7 +740,9 @@
       ? favCafes.map(c => `<span class="chip active" style="cursor:pointer;" data-open-cafe="${c.id}">★ ${esc(c.name)}</span>`).join('')
       : '<span class="card-sub">在咖啡館詳情頁點選星號即可加入最愛</span>';
 
+    const isLocal = location.protocol === 'content:' || location.protocol === 'file:';
     main.innerHTML = `
+      ${isLocal ? '<div class="banner banner-warn"><span>目前直接開啟手機裡的檔案，資料保存較沒保障，請經常備份。</span></div>' : ''}
       <div class="banner ${needBackup ? 'banner-warn' : 'banner-ok'}">
         <span>${backupMsg}</span>
         <button class="btn btn-sm ${needBackup ? 'btn-primary' : 'btn-secondary'}" id="btn-home-backup">備份</button>
@@ -883,7 +885,7 @@
     });
     if (!Array.isArray(data.envPhotoIds)) data.envPhotoIds = [];
 
-    setHeader('', { back: () => existing ? navigate('cafeDetail', { id }) : navigate('cafes') });
+    setHeader('', { back: () => params.returnVisit ? navigate('visitDetail', { id: params.returnVisit }) : existing ? navigate('cafeDetail', { id }) : navigate('cafes') });
     const extUrl = await getPhotoUrl(data.exteriorPhotoId);
     const envItems = [];
     for (const pid of data.envPhotoIds) envItems.push({ pid, url: await getPhotoUrl(pid) });
@@ -1029,11 +1031,19 @@
         isFavorite: existing ? !!existing.isFavorite : false
       });
       fd.forEach((v, k) => { rec[k] = String(v).trim(); });
+      const norm = t => String(t || '').replace(/\s+/g, '').toLowerCase();
+      const n = norm(rec.name);
+      const dup = (!existing || norm(existing.name) !== n) && active(cache.cafes).find(c => {
+        const m = norm(c.name);
+        return c.id !== rec.id && m && (m === n || (Math.min(m.length, n.length) >= 3 && (m.includes(n) || n.includes(m))));
+      });
+      if (dup && !window.confirm('已有名稱相近的店家「' + dup.name + '」，仍要儲存嗎？')) return;
       try {
         await dbPut('cafes', rec);
         if (mode === 'new') await setMeta('draft_cafe', null);
         showToast('已儲存咖啡館', 'success');
-        navigate('cafeDetail', { id: rec.id });
+        if (params.returnVisit) navigate('visitDetail', { id: params.returnVisit });
+        else navigate('cafeDetail', { id: rec.id });
       } catch (err) { showToast('儲存失敗：' + err.message, 'error'); }
     };
   }
@@ -1054,8 +1064,9 @@
 
     setHeader('', {
       back: () => cafe ? navigate('cafeDetail', { id: cafe.id }) : navigate('home'),
-      rightHtml: '<button class="header-action" id="btn-edit-visit">編輯探訪</button>'
+      rightHtml: (cafe ? '<button class="header-action" id="btn-edit-vcafe">改店家</button>' : '') + '<button class="header-action" id="btn-edit-visit">編輯探訪</button>'
     });
+    if (cafe) document.getElementById('btn-edit-vcafe').onclick = () => navigate('cafeForm', { mode: 'edit', id: cafe.id, returnVisit: visitId });
     document.getElementById('btn-edit-visit').onclick = () => navigate('visitForm', { mode: 'edit', id: visitId });
 
     const cfCards = [];
@@ -1145,11 +1156,11 @@
     const data = existing ? JSON.parse(JSON.stringify(existing)) : (draft && draft.cafeId === cafeId ? JSON.parse(JSON.stringify(draft)) : {
       cafeId, visitDate: todayStr(), waitingTime: '', recommend: 'yes', revisit: 'yes',
       spending: { coffee: 0, food: 0, other: 0, total: 0 },
-      observation: {}, ratings: { service: 4, env: 4, cp: 4 }
+      observation: {}, ratings: { service: 0, env: 0, cp: 0 }
     });
     if (!data.spending) data.spending = { coffee: 0, food: 0, other: 0, total: 0 };
     if (!data.observation) data.observation = {};
-    if (!data.ratings) data.ratings = { service: 4, env: 4, cp: 4 };
+    if (!data.ratings) data.ratings = { service: 0, env: 0, cp: 0 };
     const cafe = cache.cafes.find(x => x.id === data.cafeId);
 
     const renderStars = (key, label) => `
@@ -1259,7 +1270,9 @@
   async function renderNoteForm(main, params) {
     const mode = params.mode, id = params.id, visitId = params.visitId;
     const existing = mode === 'edit' ? cache.notes.find(x => x.id === id) : null;
-    const data = existing ? Object.assign({}, existing) : {
+    const noteDraft = mode === 'new' ? await getMeta('draft_note', null) : null;
+    const hasDraft = !!(noteDraft && noteDraft.visitId === visitId);
+    const data = existing ? Object.assign({}, existing) : hasDraft ? Object.assign({}, noteDraft) : {
       visitId, coffeeId: '', tag: '值得模仿',
       learned: '', technique: '', service: '', business: '',
       equipment: '', improvement: '', practice: ''
@@ -1269,7 +1282,7 @@
     setHeader('', { back: () => navigate('visitDetail', { id: data.visitId }) });
     main.innerHTML = `
       <div class="card">
-        <div class="card-title">${mode === 'edit' ? '編輯學習筆記' : '新增學習筆記'}</div>
+        <div class="card-title">${mode === 'edit' ? '編輯學習筆記' : '新增學習筆記'}${hasDraft ? '<span class="draft-tag">已載入草稿</span>' : ''}</div>
         <form id="form-note">
           <div class="form-group">
             <label class="form-label">關聯咖啡（選填，留空則掛在整次探訪）</label>
@@ -1291,10 +1304,19 @@
       </div>
     `;
 
+    const noteForm = document.getElementById('form-note');
+    const saveNoteDraft = () => {
+      if (mode !== 'new') return;
+      new FormData(noteForm).forEach((v, k) => { data[k] = v; });
+      setMeta('draft_note', data);
+    };
+    noteForm.addEventListener('input', saveNoteDraft);
+
     document.querySelectorAll('#note-tag-chips .chip').forEach(ch => {
       ch.onclick = () => {
         data.tag = ch.dataset.ntag;
         document.querySelectorAll('#note-tag-chips .chip').forEach(x => x.classList.toggle('active', x.dataset.ntag === data.tag));
+        saveNoteDraft();
       };
     });
 
@@ -1328,10 +1350,27 @@
       fd.forEach((v, k) => { rec[k] = String(v).trim(); });
       try {
         await dbPut('notes', rec);
+        if (mode === 'new') await setMeta('draft_note', null);
         showToast('已儲存學習筆記', 'success');
         navigate('visitDetail', { id: data.visitId });
       } catch (err) { showToast('儲存失敗：' + err.message, 'error'); }
     };
+  }
+
+  const coffeeSum = async visitId => (await dbGetAll('coffees'))
+    .filter(c => c.visitId === visitId && !c.deletedAt)
+    .reduce((t, c) => t + (Number(c.price) || 0), 0);
+  // 只有「咖啡」金額是 0 或等於原本各杯合計時才自動更新，手動改過的保留
+  async function syncCoffeeSpend(visitId, before) {
+    const v = await dbGet('visits', visitId);
+    if (!v) return;
+    const sp = v.spending || { coffee: 0, food: 0, other: 0 };
+    const cur = Number(sp.coffee) || 0;
+    if (cur !== 0 && cur !== before) return;
+    sp.coffee = await coffeeSum(visitId);
+    sp.total = sp.coffee + (Number(sp.food) || 0) + (Number(sp.other) || 0);
+    v.spending = sp; v.updatedAt = nowIso();
+    await dbPut('visits', v);
   }
 
   /* ================= 5. 咖啡紀錄表單（記憶種類/沖煮/產國/處理法） ================= */
@@ -1343,7 +1382,7 @@
     const data = existing ? JSON.parse(JSON.stringify(existing)) : (draft && draft.visitId === visitId ? draft : {
       visitId, cafeId, beanId: '', name: '', category: lastSel.category || '手沖', price: '',
       brewMethod: lastSel.brewMethod || 'V60手沖', baristaIntro: '', photoId: null,
-      overallRating: 4, flavorTags: [], firstSip: '', coolingChange: '', favoriteFlavor: '',
+      overallRating: 0, flavorTags: [], firstSip: '', coolingChange: '', favoriteFlavor: '',
       dislike: '', personalSummary: '',
       beanSnapshot: {
         brand:'', country: lastSel.country || '', region:'', farm:'', variety:'',
@@ -1388,12 +1427,12 @@
                 ${photoUrl ? `<div class="photo-thumb-wrap"><img class="photo-thumb" src="${photoUrl}"><button type="button" class="photo-del-btn" id="btn-del-cf-photo">×</button></div>` : ''}
               </div>
             </div>
+                <div class="form-group"><label class="form-label">價格 (TWD)</label><input type="number" name="price" value="${esc(data.price)}" inputmode="numeric"></div>
             <div class="${isQuick ? 'hidden' : ''}" id="full-fields">
               <div class="form-row">
                 <div class="form-group"><label class="form-label">種類</label>
                   <select name="category">${CATEGORY_PRESETS.map(c => `<option value="${c}" ${data.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
                 </div>
-                <div class="form-group"><label class="form-label">價格 (TWD)</label><input type="number" name="price" value="${esc(data.price)}" inputmode="numeric"></div>
               </div>
               <div class="form-group"><label class="form-label">沖煮方式</label>
                 <select name="brewMethod">${BREW_PRESETS.map(b => `<option value="${b}" ${data.brewMethod === b ? 'selected' : ''}>${b}</option>`).join('')}</select>
@@ -1549,8 +1588,10 @@
             </div>
           `);
           document.getElementById('cf-del-ok').onclick = async () => {
+            const before = await coffeeSum(visitId);
             existing.deletedAt = nowIso(); existing.updatedAt = nowIso();
             await dbPut('coffees', existing);
+            await syncCoffeeSpend(visitId, before);
             closeSheet(); showToast('已移至垃圾桶', 'success');
             navigate('visitDetail', { id: visitId });
           };
@@ -1568,7 +1609,9 @@
           updatedAt: nowIso(), deletedAt: null
         });
         try {
+          const before = await coffeeSum(visitId);
           await dbPut('coffees', rec);
+          await syncCoffeeSpend(visitId, before);
           await setMeta('lastSelections', Object.assign({}, lastSel, {
             category: rec.category,
             brewMethod: rec.brewMethod,
@@ -1893,7 +1936,7 @@
         id: visitId, cafeId, visitDate: todayStr(), waitingTime: '',
         recommend: 'yes', revisit: 'yes',
         spending: { coffee: 0, food: 0, other: 0, total: 0 },
-        observation: {}, ratings: { service: 4, env: 4, cp: 4 },
+        observation: {}, ratings: { service: 0, env: 0, cp: 0 },
         createdAt: ts, updatedAt: ts, deletedAt: null
       });
       w.deletedAt = ts; w.updatedAt = ts; w.convertedCafeId = cafeId;
@@ -1925,15 +1968,24 @@
   }
 
   function openQuickVisitPicker() {
-    const cafes = active(cache.cafes);
+    const lastVisit = id => active(cache.visits).filter(v => v.cafeId === id).reduce((m, v) => (v.visitDate || '') > m ? v.visitDate : m, '');
+    const cafes = active(cache.cafes).sort((a, b) => lastVisit(b.id).localeCompare(lastVisit(a.id)));
     if (!cafes.length) { showToast('請先新增一家咖啡館'); return navigate('cafeForm', { mode: 'new' }); }
     openSheet(`
       <div class="sheet-title">選擇要探訪的店家</div>
+      <div class="form-group"><input type="text" id="qp-search" placeholder="輸入店名或地區搜尋"></div>
       <div style="display:flex;flex-direction:column;gap:8px;">
         ${cafes.map(c => `<button class="btn btn-secondary btn-block" data-pick-cafe="${c.id}">${esc(c.name)}</button>`).join('')}
         <button class="btn btn-primary btn-block" id="qp-new-cafe">＋ 新增其他店家</button>
       </div>
     `);
+    document.getElementById('qp-search').oninput = e => {
+      const k = e.target.value.trim().toLowerCase();
+      document.querySelectorAll('[data-pick-cafe]').forEach(b => {
+        const c = cafes.find(x => x.id === b.dataset.pickCafe);
+        b.style.display = (c.name + ' ' + (c.region || '')).toLowerCase().includes(k) ? '' : 'none';
+      });
+    };
     document.querySelectorAll('[data-pick-cafe]').forEach(b => b.onclick = () => { closeSheet(); navigate('visitForm', { mode: 'new', cafeId: b.dataset.pickCafe }); });
     document.getElementById('qp-new-cafe').onclick = () => { closeSheet(); navigate('cafeForm', { mode: 'new' }); };
   }
@@ -2525,46 +2577,13 @@
       location.hostname === 'localhost' || location.hostname === '127.0.0.1';
     if (isSecureHost && 'serviceWorker' in navigator) {
       try {
-        const swCode = `
-          const CACHE_NAME = 'coffee-explorer-${APP_VERSION}';
-          self.addEventListener('message', e => {
-            if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
-          });
-          self.addEventListener('install', e => {
-            e.waitUntil(caches.open(CACHE_NAME).then(c => c.addAll(['./'])).catch(() => {}));
-          });
-          self.addEventListener('activate', e => {
-            e.waitUntil(
-              caches.keys().then(keys => Promise.all(
-                keys.filter(k => k.startsWith('coffee-explorer-') && k !== CACHE_NAME).map(k => caches.delete(k))
-              )).then(() => self.clients.claim())
-            );
-          });
-          self.addEventListener('fetch', e => {
-            if (e.request.method !== 'GET') return;
-            e.respondWith(
-              caches.match(e.request).then(cached => {
-                const net = fetch(e.request).then(resp => {
-                  if (resp && resp.ok && e.request.url.startsWith(self.location.origin)) {
-                    const copy = resp.clone();
-                    caches.open(CACHE_NAME).then(c => c.put(e.request, copy)).catch(() => {});
-                  }
-                  return resp;
-                }).catch(() => cached);
-                return cached || net;
-              })
-            );
-          });
-        `;
-        const swBlob = new Blob([swCode], { type: 'application/javascript' });
-        const swUrl = URL.createObjectURL(swBlob);
         let refreshing = false;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
           if (refreshing) return;
           refreshing = true;
           location.reload();
         });
-        navigator.serviceWorker.register(swUrl).then(reg => {
+        navigator.serviceWorker.register('./sw.js').then(reg => {
           if (reg.waiting) showUpdateBanner(reg.waiting);
           reg.addEventListener('updatefound', () => {
             const newWorker = reg.installing;
@@ -2927,6 +2946,23 @@
       if (t === 'quick') openQuickMenu();
       else navigate(t);
     });
+  });
+
+  /* ================= 手機返回鍵 ================= */
+  const armBack = () => {
+    try { if (!(history.state && history.state.guard)) history.pushState({ guard: true }, ''); } catch (e) {}
+  };
+  document.addEventListener('click', armBack, true);
+  window.addEventListener('popstate', () => {
+    if (history.state && history.state.guard) return;
+    const lb = document.getElementById('lb-close');
+    const back = document.getElementById('btn-hdr-back');
+    if (lb) lb.click();
+    else if (document.getElementById('sheet-bg')) closeSheet();
+    else if (back) back.click();
+    else if (route.name !== 'home') navigate('home');
+    else return history.back();
+    armBack();
   });
 
   (async () => {
