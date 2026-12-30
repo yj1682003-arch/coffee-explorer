@@ -190,6 +190,12 @@
   .star-btn.active { color: #D98E04; border-color: #EBC875; background: #FFF9EB; }
 
   .photo-preview-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .photo-strip { display: flex; gap: 8px; overflow-x: auto; margin-top: 10px; padding-bottom: 6px;
+    scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+  .photo-strip img { width: 110px; height: 110px; flex: 0 0 110px; object-fit: cover; border-radius: 10px;
+    border: 1px solid var(--border); scroll-snap-align: start; cursor: pointer; }
+  .photo-strip.small img { width: 72px; height: 72px; flex-basis: 72px; }
+  .photo-strip-title { font-size: 13px; color: var(--text-light, #8A7A6A); margin-top: 12px; }
   .photo-thumb-wrap { position: relative; width: 88px; height: 88px; }
   .photo-thumb { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); }
   .photo-del-btn {
@@ -375,7 +381,7 @@
   'use strict';
 
   /* ================= 常數與設定 ================= */
-  const APP_VERSION = '6.2.0'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
+  const APP_VERSION = '6.2.1'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
   const DB_NAME = 'CoffeeExplorerDB';
   const DB_VERSION = 1;
   const SCHEMA_VERSION = 1;
@@ -852,23 +858,27 @@
 
     main.innerHTML = `
       <div class="card">
-        ${extUrl ? `<img src="${extUrl}" style="width:100%;max-height:220px;object-fit:cover;border-radius:10px;margin-bottom:10px;" alt="外觀照">` : ''}
+        ${extUrl ? `<img id="cafe-hero" src="${extUrl}" style="width:100%;max-height:220px;object-fit:cover;border-radius:10px;margin-bottom:10px;cursor:pointer;" alt="外觀照">` : ''}
         <div class="card-title" style="font-size:20px;">${esc(c.name)}</div>
         <div class="card-sub">${esc(c.region || '')}${c.address ? ' · ' + esc(c.address) : ''}</div>
         ${mapHref ? `<div style="margin-top:10px;"><a class="btn btn-secondary btn-sm" href="${esc(mapHref)}" target="_blank" rel="noopener">📍 開啟地圖</a></div>` : ''}
-        ${envUrls.length ? `<div class="photo-preview-grid">${envUrls.map(u => `<img class="photo-thumb" src="${u}" alt="環境照">`).join('')}</div>` : ''}
+        ${envUrls.length ? `<div class="photo-strip-title">環境照（${envUrls.length}）</div><div class="photo-strip" id="env-strip">${envUrls.map((u, i) => `<img data-i="${i}" src="${u}" alt="環境照" loading="lazy">`).join('')}</div>` : ''}
         <details class="accordion" style="margin-top:12px;margin-bottom:0;">
           <summary>店家詳細資訊</summary>
           <div class="acc-body card-sub" style="line-height:1.8;">${detailRows}</div>
         </details>
       </div>
       <div class="card">
-        <div class="card-title">AI 分析裝潢</div>
-        <div class="card-sub">點選一張照片，分享給 Gemini，再把回覆貼回下面。</div>
-        <div class="photo-preview-grid" id="ai-photos"></div>
-        <button class="btn btn-secondary btn-block" id="btn-ai-share" style="margin:10px 0;">分享照片給 AI</button>
-        <div class="form-group"><textarea id="ai-result" style="min-height:120px;" placeholder="把 AI 的分析貼在這裡">${esc(c.decorAnalysis || '')}</textarea></div>
-        <button class="btn btn-primary btn-block" id="btn-ai-save">儲存分析</button>
+        <details class="accordion" style="margin:0;"${c.decorAnalysis ? ' open' : ''}>
+          <summary>AI 分析裝潢</summary>
+          <div class="acc-body">
+            <div class="card-sub">點選一張照片，分享給 Gemini，再把回覆貼回下面。</div>
+            <div class="photo-strip small" id="ai-photos"></div>
+            <button class="btn btn-secondary btn-block" id="btn-ai-share" style="margin:10px 0;">分享照片給 AI</button>
+            <div class="form-group"><textarea id="ai-result" style="min-height:120px;" placeholder="把 AI 的分析貼在這裡">${esc(c.decorAnalysis || '')}</textarea></div>
+            <button class="btn btn-primary btn-block" id="btn-ai-save">儲存分析</button>
+          </div>
+        </details>
       </div>
       <div class="section-title">
         <span>探訪紀錄 (${visits.length})</span>
@@ -878,6 +888,12 @@
       <button class="btn btn-danger btn-block" id="btn-del-cafe" style="margin-top:16px;">刪除店家（移至垃圾桶）</button>
     `;
     setupDecorAi(c);
+    const viewerUrls = (extUrl ? [extUrl] : []).concat(envUrls);
+    const heroEl = document.getElementById('cafe-hero');
+    if (heroEl) heroEl.onclick = () => openUrlViewer(viewerUrls, 0);
+    main.querySelectorAll('#env-strip img').forEach(im => {
+      im.onclick = () => openUrlViewer(viewerUrls, (extUrl ? 1 : 0) + Number(im.dataset.i));
+    });
     document.getElementById('btn-add-visit').onclick = () => navigate('visitForm', { mode: 'new', cafeId });
     main.querySelectorAll('[data-open-visit]').forEach(el => el.onclick = () => navigate('visitDetail', { id: el.dataset.openVisit }));
     document.getElementById('btn-del-cafe').onclick = () => confirmSoftDeleteCafe(c);
@@ -909,11 +925,10 @@
       const blob = rec && (rec.blob || rec.thumbBlob);
       if (!blob) continue;
       const img = document.createElement('img');
-      img.className = 'photo-thumb';
       img.src = await getPhotoUrl(pid);
       const choose = () => {
         file = new File([blob], 'decor.jpg', { type: blob.type || 'image/jpeg' });
-        box.querySelectorAll('img').forEach(x => x.style.outline = x === img ? '3px solid var(--primary)' : 'none');
+        box.querySelectorAll('img').forEach(x => { x.style.outline = x === img ? '3px solid var(--primary)' : 'none'; x.style.outlineOffset = '-3px'; });
       };
       img.onclick = choose;
       box.appendChild(img);
@@ -2910,6 +2925,42 @@
       }, { rootMargin: '150px 0px' });
       wallObserver.observe(sentinel);
     }
+  }
+
+  function openUrlViewer(urls, startIndex) {
+    if (!urls || !urls.length) return;
+    let idx = startIndex || 0;
+    const overlay = document.createElement('div');
+    overlay.className = 'lightbox-overlay';
+    overlay.innerHTML = `
+      <div class="lightbox-top">
+        <span id="uv-counter" style="font-size:13px;opacity:0.85;"></span>
+        <button class="lightbox-btn" id="uv-close">關閉</button>
+      </div>
+      <div class="lightbox-stage" id="uv-stage">
+        <button class="lightbox-nav-btn prev" id="uv-prev">‹</button>
+        <img id="uv-img" alt="照片預覽">
+        <button class="lightbox-nav-btn next" id="uv-next">›</button>
+      </div>`;
+    document.body.appendChild(overlay);
+    const imgEl = overlay.querySelector('#uv-img');
+    const show = i => {
+      idx = (i + urls.length) % urls.length;
+      imgEl.src = urls[idx];
+      overlay.querySelector('#uv-counter').textContent = (idx + 1) + ' / ' + urls.length;
+    };
+    overlay.querySelector('#uv-close').onclick = () => overlay.remove();
+    overlay.querySelector('#uv-prev').onclick = () => show(idx - 1);
+    overlay.querySelector('#uv-next').onclick = () => show(idx + 1);
+    let x0 = 0;
+    const stage = overlay.querySelector('#uv-stage');
+    stage.addEventListener('touchstart', e => { if (e.touches.length === 1) x0 = e.touches[0].clientX; }, { passive: true });
+    stage.addEventListener('touchend', e => {
+      if (!e.changedTouches.length) return;
+      const dx = e.changedTouches[0].clientX - x0;
+      if (Math.abs(dx) > 45) show(dx < 0 ? idx + 1 : idx - 1);
+    }, { passive: true });
+    show(idx);
   }
 
   async function openPhotoLightbox(startIndex) {
