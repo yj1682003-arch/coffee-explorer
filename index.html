@@ -381,7 +381,7 @@
   'use strict';
 
   /* ================= 常數與設定 ================= */
-  const APP_VERSION = '6.3.0'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
+  const APP_VERSION = '6.4.0'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
   const DB_NAME = 'CoffeeExplorerDB';
   const DB_VERSION = 2;
   const SCHEMA_VERSION = 1;
@@ -839,7 +839,7 @@
 
     const mapHref = c.mapsUrl
       ? c.mapsUrl
-      : (c.lat && c.lng ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(c.lat + ',' + c.lng) : '');
+      : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent((c.lat && c.lng) ? c.lat + ',' + c.lng : [c.name, c.region, c.address].filter(Boolean).join(' '));
 
     const visitsHtml = visits.map(v => {
       const cnt = active(cache.coffees).filter(cf => cf.visitId === v.id).length;
@@ -989,10 +989,12 @@
           </div>
           <div class="form-group">
             <label class="form-label">定位座標（選填）</label>
-            <div style="display:flex;gap:8px;align-items:center;">
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-get-gps" style="flex-shrink:0;">📍 使用目前位置</button>
-              <span class="card-sub" id="gps-display">${(data.lat && data.lng) ? esc(data.lat) + ', ' + esc(data.lng) : '尚未定位'}</span>
+            <input type="text" id="inp-coords" value="${(data.lat && data.lng) ? esc(data.lat) + ', ' + esc(data.lng) : ''}" placeholder="例：24.957000, 121.225000">
+            <div style="display:flex;gap:8px;margin-top:8px;">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-get-gps">📍 使用目前位置</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-gps">清除定位</button>
             </div>
+            <span class="card-sub" id="gps-display">人在店裡可按「使用目前位置」；離開後可在 Google 地圖長按店家位置，複製座標貼上。</span>
           </div>
           <div class="form-group">
             <label class="form-label">外觀照（自動壓縮）</label>
@@ -1038,22 +1040,37 @@
       if (!navigator.geolocation) {
         return showToast('此瀏覽器不支援定位功能，不影響儲存', 'error');
       }
+      if (!window.confirm('您現在人在這家店裡嗎？會用目前位置當作店家座標。')) return;
       gpsText.textContent = '取得位置中…';
       navigator.geolocation.getCurrentPosition(
         pos => {
           data.lat = pos.coords.latitude.toFixed(6);
           data.lng = pos.coords.longitude.toFixed(6);
-          gpsText.textContent = data.lat + ', ' + data.lng;
+          coords.value = data.lat + ', ' + data.lng;
+          coords.setCustomValidity('');
+          gpsText.textContent = '已填入目前座標';
           saveDraft();
           showToast('已取得目前座標', 'success');
         },
         () => {
-          gpsText.textContent = (data.lat && data.lng) ? data.lat + ', ' + data.lng : '尚未定位';
+          gpsText.textContent = '無法取得位置，可改用貼上座標';
           showToast('無法取得位置（可能未授權），不影響其他功能', 'error');
         },
         { enableHighAccuracy: false, timeout: 8000 }
       );
     };
+
+    const coords = document.getElementById('inp-coords');
+    coords.oninput = () => {
+      const t = coords.value.trim();
+      const m = t.match(/^\(?\s*(-?\d+(?:\.\d+)?)\s*[,，\s]\s*(-?\d+(?:\.\d+)?)\s*\)?$/);
+      const ok = !!m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180;
+      data.lat = ok ? m[1] : '';
+      data.lng = ok ? m[2] : '';
+      coords.setCustomValidity(!t || ok ? '' : '請貼上「緯度, 經度」兩個數字，或清空');
+      saveDraft();
+    };
+    document.getElementById('btn-clear-gps').onclick = () => { coords.value = ''; coords.oninput(); };
 
     const bindDelExt = () => {
       const b = document.getElementById('btn-del-ext');
