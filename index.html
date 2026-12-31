@@ -381,7 +381,7 @@
   'use strict';
 
   /* ================= 常數與設定 ================= */
-  const APP_VERSION = '6.4.0'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
+  const APP_VERSION = '6.5.0'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
   const DB_NAME = 'CoffeeExplorerDB';
   const DB_VERSION = 2;
   const SCHEMA_VERSION = 1;
@@ -883,6 +883,10 @@
           </div>
         </details>
       </div>
+      <div class="card"><details class="accordion" style="margin:0;" id="menu-box">
+        <summary>菜單價格本</summary>
+        <div class="acc-body" id="menu-body"></div>
+      </details></div>
       <div class="section-title">
         <span>探訪紀錄 (${visits.length})</span>
         <button class="btn btn-primary btn-sm" id="btn-add-visit">＋ 新增探訪</button>
@@ -891,6 +895,7 @@
       <button class="btn btn-danger btn-block" id="btn-del-cafe" style="margin-top:16px;">刪除店家（移至垃圾桶）</button>
     `;
     setupDecorAi(c);
+    setupMenu(c);
     const viewerUrls = (extUrl ? [extUrl] : []).concat(envUrls);
     const heroEl = document.getElementById('cafe-hero');
     if (heroEl) heroEl.onclick = () => openUrlViewer(viewerUrls, 0);
@@ -1744,6 +1749,7 @@
         <button type="button" id="exp-tab-stats" class="${exploreSubTab === 'stats' ? 'active' : ''}">統計</button>
         <button type="button" id="exp-tab-wish" class="${exploreSubTab === 'wish' ? 'active' : ''}">想去清單</button>
         <button type="button" id="exp-tab-ideas" class="${exploreSubTab === 'ideas' ? 'active' : ''}">靈感簿</button>
+        <button type="button" id="exp-tab-price" class="${exploreSubTab === 'price' ? 'active' : ''}">價格本</button>
       </div>
     `;
 
@@ -1751,9 +1757,14 @@
       document.getElementById('exp-tab-search').onclick = () => { exploreSubTab = 'search'; renderExplore(main); };
       document.getElementById('exp-tab-stats').onclick = () => { exploreSubTab = 'stats'; renderExplore(main); };
       document.getElementById('exp-tab-ideas').onclick = () => { exploreSubTab = 'ideas'; renderExplore(main); };
+      document.getElementById('exp-tab-price').onclick = () => { exploreSubTab = 'price'; renderExplore(main); };
       document.getElementById('exp-tab-wish').onclick = () => { exploreSubTab = 'wish'; renderExplore(main); };
     };
 
+    if (exploreSubTab === 'price') {
+      renderPrices(main, tabHtml, bindTabs);
+      return;
+    }
     if (exploreSubTab === 'ideas') {
       renderIdeas(main, tabHtml, bindTabs);
       return;
@@ -2967,6 +2978,63 @@
       }, { rootMargin: '150px 0px' });
       wallObserver.observe(sentinel);
     }
+  }
+
+  /* ================= 菜單價格本（存在店家資料內，隨備份一起保存） ================= */
+  const MENU_ITEMS = ['美式', '拿鐵', '手沖', '卡布奇諾', '摩卡', '甜點', '輕食'];
+
+  async function setupMenu(c) {
+    const body = document.getElementById('menu-body');
+    const save = async () => { c.updatedAt = nowIso(); await dbPut('cafes', c); await refreshCache(); };
+    const draw = async () => {
+      const url = c.menuPhotoId ? await getPhotoUrl(c.menuPhotoId) : '';
+      body.innerHTML = `
+        ${(c.menu || []).map((m, i) => `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <span>${esc(m.item)}　$${Number(m.price).toLocaleString()}</span>
+          <button type="button" class="btn btn-secondary btn-sm" data-del-menu="${i}">刪除</button></div>`).join('')}
+        <div class="form-group"><input type="text" id="menu-item" list="menu-list" placeholder="品項，例如：美式"><datalist id="menu-list">${MENU_ITEMS.map(x => `<option value="${x}">`).join('')}</datalist></div>
+        <div class="form-group"><input type="number" id="menu-price" inputmode="numeric" min="0" placeholder="價格"></div>
+        <button type="button" class="btn btn-primary btn-block" id="btn-menu-add">加入價格</button>
+        <div class="form-group" style="margin-top:12px;"><label class="form-label">菜單照片（選填）</label><input type="file" accept="image/*" id="menu-photo"></div>
+        ${url ? `<img src="${url}" id="menu-img" alt="菜單" style="width:100%;border-radius:10px;">` : ''}`;
+      document.getElementById('btn-menu-add').onclick = async () => {
+        const item = document.getElementById('menu-item').value.trim();
+        const price = document.getElementById('menu-price').value;
+        if (!item || price === '') return showToast('請填品項和價格', 'error');
+        c.menu = (c.menu || []).concat({ item, price: Number(price), date: nowIso().slice(0, 10) });
+        await save(); await draw();
+      };
+      document.getElementById('menu-photo').onchange = async e => {
+        if (!e.target.files[0]) return;
+        try { c.menuPhotoId = await savePhoto(e.target.files[0], 'menu', c.id); await save(); await draw(); }
+        catch (err) { showToast('照片儲存失敗：' + err.message, 'error'); }
+      };
+      const img = document.getElementById('menu-img');
+      if (img) img.onclick = () => openUrlViewer([url], 0);
+      body.querySelectorAll('[data-del-menu]').forEach(b => b.onclick = async () => {
+        if (!window.confirm('刪除這筆價格？')) return;
+        c.menu.splice(Number(b.dataset.delMenu), 1);
+        await save(); await draw();
+      });
+    };
+    await draw();
+  }
+
+  function renderPrices(main, tabHtml, bindTabs) {
+    const groups = {};
+    active(cache.cafes).forEach(c => (c.menu || []).forEach(m => {
+      (groups[m.item] = groups[m.item] || []).push({ price: Number(m.price), cafe: c });
+    }));
+    const cards = Object.keys(groups).sort((a, b) => groups[b].length - groups[a].length).map(k => {
+      const list = groups[k].sort((a, b) => a.price - b.price);
+      const n = list.length;
+      const mid = Math.round(n % 2 ? list[(n - 1) / 2].price : (list[n / 2 - 1].price + list[n / 2].price) / 2);
+      return `<div class="card"><div class="card-title">${esc(k)}（${n} 筆）</div>
+        <div class="card-sub">最低 $${list[0].price} · 中間 $${mid} · 最高 $${list[n - 1].price}</div>
+        ${list.map(x => `<div class="card-sub">$${x.price}　${esc(x.cafe.name)}${x.cafe.region ? '（' + esc(x.cafe.region) + '）' : ''}</div>`).join('')}</div>`;
+    });
+    main.innerHTML = tabHtml + (cards.join('') || '<div class="card"><div class="card-sub">到店家頁展開「菜單價格本」，加入第一筆價格。</div></div>');
+    bindTabs();
   }
 
   /* ================= 開店靈感簿 ================= */
