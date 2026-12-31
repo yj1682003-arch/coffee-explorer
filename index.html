@@ -381,9 +381,9 @@
   'use strict';
 
   /* ================= 常數與設定 ================= */
-  const APP_VERSION = '6.2.1'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
+  const APP_VERSION = '6.3.0'; // 每次改版只需修改這裡即可讓舊 SW 快取失效
   const DB_NAME = 'CoffeeExplorerDB';
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   const SCHEMA_VERSION = 1;
   const TRASH_DAYS = 30;
   const BACKUP_REMIND_DAYS = 14;
@@ -480,6 +480,7 @@
         make('notes', { keyPath: 'id' }, [['visitId','visitId'],['coffeeId','coffeeId'],['deletedAt','deletedAt']]);
         make('photos', { keyPath: 'id' }, [['ownerType','ownerType'],['ownerId','ownerId'],['deletedAt','deletedAt']]);
         make('wishlist', { keyPath: 'id' }, [['region','region'],['deletedAt','deletedAt']]);
+        make('ideas', { keyPath: 'id' });
         make('meta', { keyPath: 'key' });
       };
       req.onsuccess = () => { db = req.result; resolve(db); };
@@ -526,11 +527,11 @@
   }
 
   /* ================= 6A：本機快照管理（保留最近 3 份） ================= */
-  const DATA_STORES = ['cafes', 'visits', 'coffees', 'beans', 'notes', 'wishlist'];
+  const DATA_STORES = ['cafes', 'visits', 'coffees', 'beans', 'notes', 'wishlist', 'ideas'];
 
   async function createAutoSnapshot(reason) {
     try {
-      const [cafes, visits, coffees, beans, notes, wishlist] = await Promise.all(
+      const [cafes, visits, coffees, beans, notes, wishlist, ideas] = await Promise.all(
         DATA_STORES.map(s => dbGetAll(s))
       );
       const snapshot = {
@@ -541,7 +542,7 @@
           cafes: cafes.length, visits: visits.length, coffees: coffees.length,
           beans: beans.length, notes: notes.length, wishlist: wishlist.length
         },
-        data: { cafes, visits, coffees, beans, notes, wishlist }
+        data: { cafes, visits, coffees, beans, notes, wishlist, ideas }
       };
       const existing = await getMeta('auto_snapshots', []);
       const list = Array.isArray(existing) ? existing : [];
@@ -560,6 +561,7 @@
     const snap = (Array.isArray(list) ? list : []).find(x => x.id === snapshotId);
     if (!snap || !snap.data) throw new Error('找不到指定的快照資料');
     for (const s of DATA_STORES) {
+      if (!Array.isArray(snap.data[s])) continue; // 舊快照沒有這類資料就保留現有內容
       await dbClear(s);
       const arr = Array.isArray(snap.data[s]) ? snap.data[s] : [];
       for (const item of arr) {
@@ -669,14 +671,14 @@
 
   /* ================= 狀態管理與路由 ================= */
   let route = { name: 'home', params: {} };
-  let cache = { cafes: [], visits: [], coffees: [], beans: [], notes: [], wishlist: [] };
+  let cache = { cafes: [], visits: [], coffees: [], beans: [], notes: [], wishlist: [], ideas: [] };
 
   async function refreshCache() {
     const [cafes, visits, coffees, beans, notes, wishlist] = await Promise.all([
       dbGetAll('cafes'), dbGetAll('visits'), dbGetAll('coffees'),
       dbGetAll('beans'), dbGetAll('notes'), dbGetAll('wishlist')
     ]);
-    cache = { cafes, visits, coffees, beans, notes, wishlist };
+    cache = { cafes, visits, coffees, beans, notes, wishlist, ideas: await dbGetAll('ideas') };
   }
 
   function setHeader(title, opts) {
@@ -877,6 +879,7 @@
             <button class="btn btn-secondary btn-block" id="btn-ai-share" style="margin:10px 0;">分享照片給 AI</button>
             <div class="form-group"><textarea id="ai-result" style="min-height:120px;" placeholder="把 AI 的分析貼在這裡">${esc(c.decorAnalysis || '')}</textarea></div>
             <button class="btn btn-primary btn-block" id="btn-ai-save">儲存分析</button>
+            <button class="btn btn-secondary btn-block" id="btn-ai-idea" style="margin-top:10px;">選取的照片加入靈感簿</button>
           </div>
         </details>
       </div>
@@ -910,7 +913,22 @@
       try { await dbPut('cafes', c); showToast('已儲存分析', 'success'); }
       catch (err) { showToast('儲存失敗：' + err.message, 'error'); }
     };
+    const ta = document.getElementById('ai-result');
+    ta.style.resize = 'none';
+    ta.style.overflow = 'hidden';
+    const grow = () => {
+      if (!ta.scrollHeight) return; // 收合時量不到高度
+      const y = window.scrollY;
+      ta.style.height = 'auto';
+      ta.style.height = (ta.scrollHeight + 2) + 'px';
+      window.scrollTo(0, y);
+    };
+    ta.addEventListener('input', grow);
+    ta.closest('details').addEventListener('toggle', grow);
+    requestAnimationFrame(grow);
     let file = null;
+    document.getElementById('btn-ai-idea').onclick = () =>
+      renderIdeaForm(null, { cafeId: c.id, source: c.name, blob: file }, () => navigate('cafeDetail', { id: c.id }));
     btn.onclick = () => {
       if (!file) return showToast('請先按「編輯」加入環境照或外觀照', 'error');
       // 分享必須緊接著點擊呼叫，所以複製指令不等待
@@ -1708,15 +1726,21 @@
         <button type="button" id="exp-tab-search" class="${exploreSubTab === 'search' ? 'active' : ''}">搜尋</button>
         <button type="button" id="exp-tab-stats" class="${exploreSubTab === 'stats' ? 'active' : ''}">統計</button>
         <button type="button" id="exp-tab-wish" class="${exploreSubTab === 'wish' ? 'active' : ''}">想去清單</button>
+        <button type="button" id="exp-tab-ideas" class="${exploreSubTab === 'ideas' ? 'active' : ''}">靈感簿</button>
       </div>
     `;
 
     const bindTabs = () => {
       document.getElementById('exp-tab-search').onclick = () => { exploreSubTab = 'search'; renderExplore(main); };
       document.getElementById('exp-tab-stats').onclick = () => { exploreSubTab = 'stats'; renderExplore(main); };
+      document.getElementById('exp-tab-ideas').onclick = () => { exploreSubTab = 'ideas'; renderExplore(main); };
       document.getElementById('exp-tab-wish').onclick = () => { exploreSubTab = 'wish'; renderExplore(main); };
     };
 
+    if (exploreSubTab === 'ideas') {
+      renderIdeas(main, tabHtml, bindTabs);
+      return;
+    }
     if (exploreSubTab === 'wish') {
       renderWishlist(main, tabHtml, bindTabs);
       return;
@@ -2159,7 +2183,7 @@
                        cache.visits.filter(x => x.deletedAt).length +
                        cache.coffees.filter(x => x.deletedAt).length +
                        cache.notes.filter(x => x.deletedAt).length +
-                       cache.wishlist.filter(x => x.deletedAt).length;
+                       cache.wishlist.filter(x => x.deletedAt).length + cache.ideas.filter(x => x.deletedAt).length;
 
     const snapHtml = snapList.length
       ? snapList.map(sp => {
@@ -2320,7 +2344,7 @@
         exportedAt,
         includePhotos,
         counts: Object.assign({}, baseCounts, { photos: photosExport.length }),
-        data: { cafes, visits, coffees, beans, notes, wishlist, photos: photosExport }
+        data: { cafes, visits, coffees, beans, notes, wishlist, ideas: await dbGetAll('ideas'), photos: photosExport }
       };
 
       const baseName = 'coffee_explorer_backup_' + todayStr() + (includePhotos ? '_full' : '');
@@ -2436,7 +2460,7 @@
       const json = JSON.parse(text);
       if (!json || !json.data) throw new Error('備份格式不正確');
 
-      const stores = ['cafes','visits','coffees','beans','notes','wishlist','photos'];
+      const stores = ['cafes','visits','coffees','beans','notes','wishlist','ideas','photos'];
       let addCount = 0, updCount = 0, skipCount = 0;
       const plan = [];
 
@@ -2545,7 +2569,8 @@
       cache.visits.filter(x => x.deletedAt).map(x => ({ store:'visits', label:'探訪', title:x.visitDate, item:x })),
       cache.coffees.filter(x => x.deletedAt).map(x => ({ store:'coffees', label:'咖啡', title:x.name, item:x })),
       cache.notes.filter(x => x.deletedAt).map(x => ({ store:'notes', label:'筆記', title:(x.tag || '學習筆記') + (x.learned ? '・' + x.learned.slice(0, 16) : ''), item:x })),
-      cache.wishlist.filter(x => x.deletedAt).map(x => ({ store:'wishlist', label:'想去清單', title:x.name, item:x }))
+      cache.wishlist.filter(x => x.deletedAt).map(x => ({ store:'wishlist', label:'想去清單', title:x.name, item:x })),
+      cache.ideas.filter(x => x.deletedAt).map(x => ({ store:'ideas', label:'開店靈感', title:x.title, item:x }))
     ).sort((a, b) => b.item.deletedAt.localeCompare(a.item.deletedAt));
 
     main.innerHTML = items.map(it => {
@@ -2927,6 +2952,86 @@
     }
   }
 
+  /* ================= 開店靈感簿 ================= */
+  const IDEA_CATS = ['牆面', '燈光', '座位', '吧檯', '收藏展示', '其他'];
+  const IDEA_LEVELS = ['容易', '中等', '較花錢'];
+  const IDEA_STATUS = ['想做', '考慮中', '已完成', '放棄'];
+  let ideaFilter = { cat: '', status: '' };
+  const opts = (list, cur, all) => (all ? `<option value="">${all}</option>` : '') +
+    list.map(v => `<option ${v === cur ? 'selected' : ''}>${v}</option>`).join('');
+
+  async function renderIdeas(main, tabHtml, bindTabs) {
+    const all = active(cache.ideas);
+    const list = all.filter(i => (!ideaFilter.cat || i.cat === ideaFilter.cat) && (!ideaFilter.status || i.status === ideaFilter.status))
+      .sort((a, b) => IDEA_LEVELS.indexOf(a.level) - IDEA_LEVELS.indexOf(b.level) || (Number(a.cost) || 0) - (Number(b.cost) || 0));
+    const want = all.filter(i => i.status === '想做');
+    const cards = [];
+    for (const i of list) {
+      const url = await getPhotoUrl(i.photoId);
+      const size = [['寬', i.w], ['深', i.d], ['高', i.h]].filter(x => x[1]).map(x => x[0] + x[1]).join('×');
+      cards.push(`<div class="card" data-idea="${i.id}" style="display:flex;gap:12px;cursor:pointer;">
+        ${url ? `<img class="photo-thumb" src="${url}" alt="">` : ''}
+        <div><div class="card-title">${esc(i.title)}</div>
+        <div class="card-sub">${esc(i.cat)} · ${esc(i.level)} · ${esc(i.status)}${i.cost ? ' · $' + Number(i.cost).toLocaleString() : ''}</div>
+        <div class="card-sub">${esc([size && size + ' cm', i.place, i.source].filter(Boolean).join(' · '))}</div></div></div>`);
+    }
+    main.innerHTML = tabHtml + `
+      <div class="card"><div class="card-sub">「想做」${want.length} 項，預估合計</div>
+        <div class="stat-num">$${want.reduce((t, i) => t + (Number(i.cost) || 0), 0).toLocaleString()}</div></div>
+      <div class="form-group"><select id="idea-cat">${opts(IDEA_CATS, ideaFilter.cat, '全部分類')}</select></div>
+      <div class="form-group"><select id="idea-status">${opts(IDEA_STATUS, ideaFilter.status, '全部狀態')}</select></div>
+      <button class="btn btn-primary btn-block" id="btn-add-idea" style="margin-bottom:12px;">＋ 新增靈感</button>
+      ${cards.join('') || '<div class="card"><div class="card-sub">還沒有符合的靈感卡。</div></div>'}`;
+    bindTabs();
+    const back = () => navigate('explore');
+    document.getElementById('idea-cat').onchange = e => { ideaFilter.cat = e.target.value; renderExplore(main); };
+    document.getElementById('idea-status').onchange = e => { ideaFilter.status = e.target.value; renderExplore(main); };
+    document.getElementById('btn-add-idea').onclick = () => renderIdeaForm(null, {}, back);
+    main.querySelectorAll('[data-idea]').forEach(el => el.onclick = () =>
+      renderIdeaForm(all.find(i => i.id === el.dataset.idea), {}, back));
+  }
+
+  async function renderIdeaForm(existing, preset, back) {
+    const main = document.getElementById('app-main');
+    const d = existing ? Object.assign({}, existing) : { id: uid(), createdAt: nowIso(), deletedAt: null,
+      title: '', cat: '牆面', level: '容易', status: '想做', cost: '', w: '', d: '', h: '', place: '',
+      cafeId: preset.cafeId || '', source: preset.source || '', photoId: '' };
+    setHeader(existing ? '編輯靈感' : '新增靈感', { back });
+    const url = preset.blob ? URL.createObjectURL(preset.blob) : await getPhotoUrl(d.photoId);
+    const input = (label, name, type) => `<div class="form-group"><label class="form-label">${label}</label><input type="${type || 'text'}" name="${name}" value="${esc(d[name])}"${type === 'number' ? ' inputmode="numeric" min="0"' : ''}></div>`;
+    const select = (label, name, list) => `<div class="form-group"><label class="form-label">${label}</label><select name="${name}">${opts(list, d[name])}</select></div>`;
+    main.innerHTML = `<form id="form-idea" class="card">
+      ${url ? `<img src="${url}" alt="" style="width:100%;border-radius:10px;margin-bottom:10px;">` : ''}
+      <div class="form-group"><label class="form-label">照片（選填）</label><input type="file" id="idea-file" accept="image/*"></div>
+      ${input('喜歡的是哪一點（必填）', 'title')}${select('分類', 'cat', IDEA_CATS)}${select('難度', 'level', IDEA_LEVELS)}${select('狀態', 'status', IDEA_STATUS)}
+      ${input('預估費用 (TWD)', 'cost', 'number')}${input('寬 (cm)', 'w', 'number')}${input('深 (cm)', 'd', 'number')}${input('高 (cm)', 'h', 'number')}
+      ${input('打算放在店面哪裡', 'place')}${input('靈感來源', 'source')}
+      <button type="submit" class="btn btn-primary btn-block">儲存靈感</button>
+      ${existing ? '<button type="button" class="btn btn-secondary btn-block" id="btn-del-idea" style="margin-top:10px;">移到垃圾桶</button>' : ''}
+    </form>`;
+    window.scrollTo(0, 0);
+    const form = document.getElementById('form-idea');
+    const save = async () => { d.updatedAt = nowIso(); await dbPut('ideas', d); await refreshCache(); };
+    let busy = false;
+    form.onsubmit = async e => {
+      e.preventDefault();
+      if (busy) return;
+      new FormData(form).forEach((v, k) => { d[k] = String(v).trim(); });
+      if (!d.title) return showToast('請填寫喜歡的是哪一點', 'error');
+      busy = true;
+      try {
+        const file = document.getElementById('idea-file').files[0] || preset.blob;
+        if (file) d.photoId = await savePhoto(file, 'idea', d.id);
+        await save(); showToast('已儲存靈感', 'success');
+        exploreSubTab = 'ideas'; navigate('explore');
+      } catch (err) { busy = false; showToast('儲存失敗：' + err.message, 'error'); }
+    };
+    if (existing) document.getElementById('btn-del-idea').onclick = async () => {
+      if (!window.confirm('把這張靈感卡移到垃圾桶？')) return;
+      d.deletedAt = nowIso(); await save(); back();
+    };
+  }
+
   function openUrlViewer(urls, startIndex) {
     if (!urls || !urls.length) return;
     let idx = startIndex || 0;
@@ -3055,7 +3160,9 @@
     if (history.state && history.state.guard) return;
     const lb = document.getElementById('lb-close');
     const back = document.getElementById('btn-hdr-back');
-    if (lb) lb.click();
+    const uv = document.getElementById('uv-close');
+    if (uv) uv.click();
+    else if (lb) lb.click();
     else if (document.getElementById('sheet-bg')) closeSheet();
     else if (back) back.click();
     else if (route.name !== 'home') navigate('home');
